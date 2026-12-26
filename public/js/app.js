@@ -15,6 +15,7 @@ const paths = {
   trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
   palette: '<path d="M12 3a9 9 0 0 0 0 18c1.4 0 2.2-.9 2.2-2 0-.9-.6-1.4-.6-2.2 0-1 .8-1.8 2-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><circle cx="8" cy="11" r="1.1"/><circle cx="12" cy="8" r="1.1"/><circle cx="16" cy="11" r="1.1"/>'
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
@@ -25,6 +26,29 @@ const selected = new Set();
 const projectSelected = new Set();
 const VERSION_SECTIONS = [['added', '新增'], ['improved', '优化'], ['fixed', '修复']];
 const VERSIONS = [
+  {
+    version: '1.2.2', date: '2026-12-26T22:46:53Z', title: '阅读外观与时间显示',
+    added: ['阅读设置支持配色、字体、字号、行距、正文宽度和段首缩进，并保存本机设置'],
+    improved: ['书库和侧栏提供独立阅读入口，项目按最近操作排序', '网站时间按系统时区显示'],
+    fixed: ['统一图标与按钮对齐']
+  },
+  {
+    version: '1.2.1', date: '2026-12-27', title: '路由与细节优化',
+    added: [
+      '新增前端路由：书库 /、项目 /projects/:id、版本更新 /changelog，浏览器与鼠标侧键前进后退可用，刷新和直接打开地址也能恢复页面'
+    ],
+    improved: [
+      '项目设置中移除现有封面改为点击封面图右上角的删除按钮，可撤销，保存后生效',
+      '新增章节与编辑章节弹窗支持填写序号，保存后自动按序号重新排序',
+      '网页导入弹窗的操作说明改写为分步指引：复制书签代码后在书签栏手动添加书签（不再用拖拽，避免浏览器把墨栈网址存成书签），再在小说页点书签发送、列表导入与抓取封面',
+      '修复在部分小说站点（如 trxs.cc）点书签提示“发送失败”的问题：书签改为弹出一个墨栈小窗口回传页面内容，不再受小说站点的内容安全策略（CSP）或本地网络限制影响；旧书签需重新复制代码更新',
+      '书库卡片的时间标签由“最近操作”改为“最近更新”，显示最近内容变化时间；书库列表改为按最近阅读时间排序（读过的按最后阅读时间排在前面），未读过的小说按最近更新时间排序',
+      '阅读页接入路由 /projects/:id/read：鼠标侧键后退会保存进度并关闭阅读返回项目页，前进可重新打开阅读，直接打开该地址也能恢复阅读位置'
+    ],
+    fixed: [
+      'EPUB 封面页不再放入正文阅读顺序，导入阅读后目录里不再多出 cover 一项（封面图片仍正常显示）'
+    ]
+  },
   {
     version: '1.2.0', date: '2026-12-27', title: '主题外观与书库整合',
     added: [
@@ -114,12 +138,21 @@ document.addEventListener('error', event => {
 
 document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
 document.querySelectorAll('[data-version-label]').forEach(el => { el.textContent = 'V' + VERSIONS[0].version; });
-function fmtTime(value) {
+function fmtTime(value, includeSeconds = false) {
   if (!value) return '暂无';
-  const date = new Date(String(value).replace(' ', 'T') + 'Z');
+  // SQLite 的 CURRENT_TIMESTAMP 为 UTC。带时区的 ISO 时间保留原偏移。
+  let timestamp = String(value).trim().replace(' ', 'T');
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(timestamp)) return String(value);
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) timestamp += 'Z';
+  const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return String(value);
   const pad = n => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}` + (includeSeconds ? ':' + pad(date.getSeconds()) : '');
+}
+function versionTime(value) {
+  if (!value) return '更新时间未记录';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value + '（时分秒未记录）';
+  return fmtTime(value, true);
 }
 function progressText(p) {
   if (!p.read_chapter_id || !p.chapter_count) return '未开始阅读';
@@ -195,7 +228,8 @@ function renderSidebar() {
   $('#homeLink').classList.toggle('active', state.view === 'home' && !state.project);
   $('#changelogLink')?.classList.toggle('active', state.view === 'changelog');
   $('#sideProjects').innerHTML = state.projects.length ? state.projects.map(p =>
-    `<button class="side-project ${state.project?.id === p.id ? 'active' : ''}" data-action="open-project" data-id="${p.id}">${icon('book')}<span>${esc(p.title)}</span></button>`).join('') : '<div class="side-empty">暂无项目</div>';
+    `<div class="side-project ${state.project?.id === p.id ? 'active' : ''}" data-action="open-project" data-id="${p.id}" title="点击编辑项目"><button class="side-project-open" data-action="open-project" data-id="${p.id}" aria-label="编辑项目 ${esc(p.title)}">${icon('book')}<span>${esc(p.title)}</span><small>编辑</small></button>
+    ${btn('阅读', 'open-project-reader', 'book', 'side-read', `data-id="${p.id}" ${p.chapter_count ? '' : 'disabled'}`)}</div>`).join('') : '<div class="side-empty">暂无项目</div>';
 }
 const art = `<svg class="hero-art" viewBox="0 0 320 225" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
   <g fill="none" stroke="#c9e2a7" opacity=".18"><circle cx="235" cy="112" r="86"/><circle cx="235" cy="112" r="111"/><circle cx="235" cy="112" r="136"/></g>
@@ -258,17 +292,21 @@ document.addEventListener('change', event => {
   }
   coverPreviewUrl = URL.createObjectURL(file);
   const image = document.createElement('img'); image.src = coverPreviewUrl; image.alt = '封面预览';
+  delete preview.dataset.remove;
   preview.replaceChildren(image);
 });
 function projectCard(p) {
-  const info = `<div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近一次内容变化">${icon('clock')}最近变化 ${fmtTime(p.content_updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div>`;
+  const info = `<div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近内容变化时间">${icon('clock')}最近更新 ${fmtTime(p.content_updated_at || p.updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div>`;
   if (!state.manage) {
-    return `<button class="project-card" data-action="open-project" data-id="${p.id}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div>${info}</button>`;
+    return `<div class="project-card" data-action="open-project" data-id="${p.id}" title="点击进入项目编辑">
+      <button class="card-open" data-action="open-project" data-id="${p.id}" aria-label="编辑项目 ${esc(p.title)}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div></button>
+      ${info}<div class="card-actions"><span class="card-edit-hint">${icon('edit')}点击编辑</span>
+      ${btn('阅读', 'open-project-reader', 'book', 'btn-main', `data-id="${p.id}" ${p.chapter_count ? '' : 'disabled'}`)}</div></div>`;
   }
   return `<div class="project-card manage ${projectSelected.has(p.id) ? 'selected' : ''}" data-project-row="${p.id}">
     <label class="manage-check"><input class="form-check-input" type="checkbox" data-project-check="${p.id}" aria-label="选择 ${esc(p.title)}" ${projectSelected.has(p.id) ? 'checked' : ''}></label>
     <div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div>${info}
-    <div class="row-actions card-actions">${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div></div>`;
+    <div class="row-actions card-actions">${btn('阅读', 'open-project-reader', 'book', 'mini', `data-id="${p.id}" ${p.chapter_count ? '' : 'disabled'}`)}${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div></div>`;
 }
 function manageBar() {
   const projects = state.projects, count = projectSelected.size;
@@ -290,16 +328,53 @@ function renderHome() {
     ${state.projects.length ? (state.manage ? manageBar() : '') + `<div class="project-grid">${state.projects.map(projectCard).join('')}</div>` :
     `<div class="empty-state"><div class="empty-icon">${icon('folder')}</div><h3>书库还没有小说</h3><p class="subtle">创建第一个项目，然后导入或编写章节。</p>${btn('创建第一个项目', 'new-project', 'plus', 'btn-main')}</div>`}`;
 }
-async function goHome() {
+async function goHome(push = true) {
   selected.clear(); projectSelected.clear();
   state.view = 'home'; state.manage = false; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderHome(); $('#sidebar').classList.remove('open');
+  setRoute('/', push);
 }
-async function openProject(id) {
+async function openProject(id, push = true) {
   selected.clear();
+  await api('/projects/' + id + '/activity', 'POST');
   const [project, chapters, logs, reading] = await Promise.all([api('/projects/' + id), api('/projects/' + id + '/chapters'), api('/projects/' + id + '/logs'), api('/projects/' + id + '/reading')]);
   state.view = 'project'; state.manage = false; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderProject(); $('#sidebar').classList.remove('open');
+  setRoute('/projects/' + id, push);
+}
+function parseRoute(pathname) {
+  const read = /^\/projects\/(\d+)\/read\/?$/.exec(pathname || '');
+  if (read) return { view: 'project', id: Number(read[1]), read: true };
+  const match = /^\/projects\/(\d+)\/?$/.exec(pathname || '');
+  if (match) return { view: 'project', id: Number(match[1]) };
+  if (/^\/changelog\/?$/.test(pathname || '')) return { view: 'changelog' };
+  return { view: 'home' };
+}
+function setRoute(path, push = true) {
+  if (typeof history === 'undefined' || typeof location === 'undefined' || location.pathname === path) return;
+  if (push) history.pushState({}, '', path); else history.replaceState({}, '', path);
+}
+async function applyRoute() {
+  const route = parseRoute(location.pathname);
+  try {
+    if (route.view === 'project') {
+      if (!route.read) await closeReader(false);
+      await openProject(route.id, false);
+      if (route.read && !reader) await openReader(false);
+    } else {
+      await closeReader(false);
+      if (route.view === 'changelog') openChangelog(false);
+      else await goHome(false);
+    }
+  } catch (error) {
+    toast(error.message);
+    setRoute('/', false);
+    await goHome(false).catch(() => {});
+  }
+}
+async function openProjectReader(id) {
+  await openProject(id);
+  await openReader();
 }
 async function reloadProject() {
   const id = state.project.id;
@@ -351,16 +426,16 @@ function renderProject() {
     <div class="panel"><div class="tabs"><button class="tab ${state.tab === 'chapters' ? 'active' : ''}" data-action="tab-chapters">章节管理</button><button class="tab ${state.tab === 'logs' ? 'active' : ''}" data-action="tab-logs">处理记录</button></div>
     ${state.tab === 'chapters' ? `<div class="toolbar"><input class="form-control search" id="chapterSearch" placeholder="搜索章节标题" value="${esc(state.search)}"><div class="actions">
       ${btn('网页导入', 'web-import', 'link')}${btn('导入 HTML/TXT', 'import', 'upload')}${btn('清理', 'clean', 'clean')}${btn('新增章节', 'new-chapter', 'plus', 'btn-main')}</div></div><div class="bulk-bar" id="bulkBar">${selectionBar()}</div><div id="chapterRows">${chapterRows()}</div>` :
-      (state.logs.length ? state.logs.map(l => `<div class="log-row"><span class="log-action">${esc(l.action)}</span><div class="row-title">${esc(l.detail)}</div><span class="subtle">${esc(l.created_at)} UTC</span></div>`).join('') : '<div class="panel-empty">暂无处理记录</div>') }</div>`;
+      (state.logs.length ? state.logs.map(l => `<div class="log-row"><span class="log-action">${esc(l.action)}</span><div class="row-title">${esc(l.detail)}</div><span class="subtle">${esc(fmtTime(l.created_at))}</span></div>`).join('') : '<div class="panel-empty">暂无处理记录</div>') }</div>`;
   if (state.tab === 'chapters') syncSelection();
 }
 function projectForm(edit = false, target = null) {
   const p = edit ? (target || state.project) : {};
   let savedId = edit ? p.id : null;
+  const coverPreview = p.has_cover ? `${coverVisual(p)}<button type="button" class="cover-remove" data-action="remove-cover-preview" title="移除封面" aria-label="移除封面">${icon('close')}</button>` : '';
   const content = input('title', '项目名称', p.title, 'required maxlength="200"') + input('author', '作者', p.author, 'maxlength="100"') + area('description', '简介', p.description, 'maxlength="5000"') +
-    `<div class="field"><label class="form-label" for="coverFile">书本封面</label><input class="form-control" id="coverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><p class="subtle">JPG、PNG、WebP、GIF，最大 5 MB</p>
-    <div id="coverPreview" class="cover-preview">${p.has_cover ? coverVisual(p) : ''}</div>
-    ${p.has_cover ? '<label class="form-check"><input class="form-check-input" name="removeCover" type="checkbox"> 移除现有封面</label>' : ''}</div>` +
+    `<div class="field"><label class="form-label" for="coverFile">书本封面</label><input class="form-control" id="coverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><p class="subtle">JPG、PNG、WebP、GIF，最大 5 MB${p.has_cover ? '，点击封面右上角按钮可移除现有封面' : ''}</p>
+    <div id="coverPreview" class="cover-preview">${coverPreview}</div></div>` +
     input('coverUrl', '网络图片直链（可选）', p.cover_url || '', 'type="url" placeholder="https://example.com/cover.jpg"') +
     '<p class="subtle" style="margin-bottom:12px">浏览器直接加载图片，仅保存网址。选择本地文件时优先使用本地文件。</p>';
   modal(edit ? '项目设置' : '新建小说项目', content + (edit ? `<div class="actions">${btn('删除项目', 'delete-project', 'trash', 'btn-plain', `data-id="${p.id}"`)}</div>` : ''), '保存', async form => {
@@ -370,7 +445,7 @@ function projectForm(edit = false, target = null) {
     let result = await api(savedId ? '/projects/' + savedId : '/projects', savedId ? 'PUT' : 'POST', data);
     savedId = result.id;
     if (cover) result = await api('/projects/' + savedId + '/cover', 'PUT', { data: cover });
-    else if (form.has('removeCover')) result = await api('/projects/' + savedId + '/cover', 'DELETE');
+    else if ($('#coverPreview')?.dataset.remove === '1') result = await api('/projects/' + savedId + '/cover', 'DELETE');
     else if (coverUrl && coverUrl !== (p.cover_url || '')) result = await api('/projects/' + savedId + '/cover-url', 'PUT', { url: coverUrl });
     else if (!coverUrl && p.cover_url) result = await api('/projects/' + savedId + '/cover', 'DELETE');
     dialog.close();
@@ -399,21 +474,31 @@ function themeForm() {
     <div class="field"><label class="form-label">显示模式</label><div class="mode-list">${modes}</div></div>
     <p class="subtle">设置保存在本机浏览器，下次打开自动生效。</p>`, '', null);
 }
-function openChangelog() {
+function openChangelog(push = true) {
   selected.clear(); projectSelected.clear();
   state.view = 'changelog'; state.manage = false; state.project = null; state.reading = null;
   $('#crumb').textContent = '版本更新';
   renderSidebar();
+  setRoute('/changelog', push);
   const groups = v => VERSION_SECTIONS.filter(([key]) => (v[key] || []).length).map(([key, label]) =>
     `<div class="version-group"><span class="version-cat ${key}">${label}</span><ul class="version-items">${v[key].map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`).join('');
   $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Changelog</div><h2>版本更新</h2><p class="subtle">记录墨栈每个版本的更新内容，按新增、优化、修复分类。</p></div></div>
-    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${v.date}</span><strong>${esc(v.title)}</strong></div>${groups(v)}</article>`).join('')}</div>`;
+    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${esc(versionTime(v.date))}</span><strong>${esc(v.title)}</strong></div>${groups(v)}</article>`).join('')}</div>`;
   $('#sidebar').classList.remove('open');
 }
 function chapterForm(id) {
-  const c = state.chapters.find(x => x.id === id) || {};
-  modal(id ? '编辑章节' : '新增章节', input('title', '章节标题', c.title, 'required maxlength="200"') + area('content', '正文', c.content, 'rows="14"'), '保存章节', async form => {
-    await api(chapterPath(id), id ? 'PUT' : 'POST', Object.fromEntries(form));
+  const index = state.chapters.findIndex(x => x.id === id);
+  const c = index >= 0 ? state.chapters[index] : {};
+  const total = state.chapters.length;
+  const max = index >= 0 ? total : total + 1;
+  const position = index >= 0 ? index + 1 : total + 1;
+  modal(id ? '编辑章节' : '新增章节', input('title', '章节标题', c.title, 'required maxlength="200"') +
+    input('position', '序号', position, `type="number" min="1" max="${max}" step="1" required`) +
+    `<p class="subtle" style="margin:-8px 0 14px">保存后按序号从小到大排列，1 表示最前面。</p>` +
+    area('content', '正文', c.content, 'rows="14"'), '保存章节', async form => {
+    const payload = Object.fromEntries(form);
+    payload.position = Number(payload.position);
+    await api(chapterPath(id), id ? 'PUT' : 'POST', payload);
     dialog.close(); await reloadProject(); toast('章节已保存');
   }, true);
 }
@@ -426,14 +511,58 @@ function readChapter(id) {
     ${btn('下一章', 'read', '', 'btn-soft', `data-id="${state.chapters[i + 1]?.id || ''}" ${i === state.chapters.length - 1 ? 'disabled' : ''}`)}</div>`, '', null, true);
 }
 let reader = null;
+const READER_DEFAULTS = { fontSize: 16, lineHeight: 1.9, width: 760, font: 'sans', palette: 'default', indent: true };
 function readerSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem('novel-reader-settings') || '{}');
-    return { auto: saved.auto === true, speed: Math.min(200, Math.max(10, Number(saved.speed) || 60)) };
-  } catch { return { auto: false, speed: 60 }; }
+    const a = saved.appearance || {};
+    const appearance = {
+      fontSize: Math.min(28, Math.max(14, Number(a.fontSize) || 16)),
+      lineHeight: Math.min(2.6, Math.max(1.4, Number(a.lineHeight) || 1.9)),
+      width: Math.min(1200, Math.max(480, Number(a.width) || 760)),
+      font: a.font === 'serif' ? 'serif' : 'sans',
+      palette: ['default', 'white', 'sepia', 'dark'].includes(a.palette) ? a.palette : 'default',
+      indent: a.indent !== false
+    };
+    return { auto: saved.auto === true, speed: Math.min(200, Math.max(10, Number(saved.speed) || 60)), appearance };
+  } catch { return { auto: false, speed: 60, appearance: { ...READER_DEFAULTS } }; }
 }
 function saveReaderSettings() {
-  try { localStorage.setItem('novel-reader-settings', JSON.stringify({ auto: reader.auto, speed: reader.speed })); } catch {}
+  try { localStorage.setItem('novel-reader-settings', JSON.stringify({ auto: reader.auto, speed: reader.speed, appearance: reader.appearance })); } catch {}
+}
+function appearanceControls(a) {
+  const range = (key, label, min, max, step, unit) => `<div class="reader-setting"><label for="appearance-${key}">${label}<output id="value-${key}">${a[key]}${unit}</output></label>
+    <input type="range" class="form-range" id="appearance-${key}" data-appearance="${key}" data-unit="${unit}" min="${min}" max="${max}" step="${step}" value="${a[key]}"></div>`;
+  return `<div class="reader-setting"><label for="appearance-palette">阅读配色</label><select class="form-select" id="appearance-palette" data-appearance="palette">
+    ${[['default','跟随主题'],['white','亮白'],['sepia','护眼米黄'],['dark','夜间']].map(([v,l]) => `<option value="${v}" ${a.palette === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="reader-setting"><label for="appearance-font">字体</label><select class="form-select" id="appearance-font" data-appearance="font">
+    <option value="serif" ${a.font === 'serif' ? 'selected' : ''}>衬线</option><option value="sans" ${a.font === 'sans' ? 'selected' : ''}>无衬线</option></select></div>
+    ${range('fontSize','字号',14,28,1,'px')}${range('lineHeight','行距',1.4,2.6,0.1,'')}${range('width','正文宽度',480,1200,20,'px')}
+    <label class="reader-setting-check"><input type="checkbox" class="form-check-input" data-appearance="indent" ${a.indent ? 'checked' : ''}> 段首缩进</label>`;
+}
+function applyReaderAppearance() {
+  if (!reader) return;
+  const overlay = $('#readerOverlay'), a = reader.appearance;
+  if (!overlay) return;
+  overlay.dataset.palette = a.palette;
+  overlay.dataset.font = a.font;
+  overlay.dataset.indent = String(a.indent);
+  overlay.style.setProperty('--read-size', a.fontSize + 'px');
+  overlay.style.setProperty('--read-leading', a.lineHeight);
+  overlay.style.setProperty('--read-width', a.width + 'px');
+}
+function relayoutReader() {
+  if (!reader) return;
+  const current = readerState(), scroll = $('#readerScroll');
+  if (!current || !scroll) return;
+  reader.heights.fill(0);
+  reader.force = true;
+  applyReaderAppearance();
+  layoutReader();
+  scroll.scrollTop = reader.offsets[current.index] + reader.heights[current.index] * current.position;
+  renderReaderWindow();
+  scroll.scrollTop = reader.offsets[current.index] + reader.heights[current.index] * current.position;
+  onReaderScroll();
 }
 function readerParagraphs(text) {
   return String(text ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => `<p>${esc(line)}</p>`).join('') || '<p>（本章暂无正文）</p>';
@@ -442,7 +571,7 @@ function estimateChapterHeight(chapter, charsPerLine) {
   const paragraphs = chapter.content.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   let height = 64;
   if (!paragraphs.length) return height + 42;
-  for (const p of paragraphs) height += Math.max(1, Math.ceil(p.length / charsPerLine)) * 30.4 + 12;
+  for (const p of paragraphs) height += Math.max(1, Math.ceil(p.length / charsPerLine)) * reader.appearance.fontSize * reader.appearance.lineHeight + 12;
   return Math.round(height);
 }
 function readerIndexAt(y) {
@@ -454,7 +583,7 @@ function readerIndexAt(y) {
 function layoutReader() {
   const flow = $('#readerFlow');
   const width = Math.max(240, (flow?.clientWidth || 712) - 48);
-  const charsPerLine = Math.max(10, Math.floor(width / 17));
+  const charsPerLine = Math.max(10, Math.floor(width / reader.appearance.fontSize));
   let total = 0;
   for (let i = 0; i < state.chapters.length; i++) {
     if (!reader.heights[i]) reader.heights[i] = estimateChapterHeight(state.chapters[i], charsPerLine);
@@ -514,9 +643,10 @@ function saveReaderProgress() {
   if (!reader) return;
   const current = readerState();
   if (!current) return;
-  if (reader.saved && reader.saved.chapterId === current.chapterId && reader.saved.position === current.position) return;
+  if (reader.saved && reader.saved.chapterId === current.chapterId && reader.saved.position === current.position) return reader.pendingSave;
   reader.saved = current;
-  api('/projects/' + state.project.id + '/reading', 'PUT', { chapterId: current.chapterId, position: current.position }).catch(() => {});
+  reader.pendingSave = api('/projects/' + state.project.id + '/reading', 'PUT', { chapterId: current.chapterId, position: current.position }).catch(() => {});
+  return reader.pendingSave;
 }
 function onReaderScroll() {
   if (!reader) return;
@@ -592,7 +722,7 @@ function readerAutoTick(now) {
   reader.raf = requestAnimationFrame(readerAutoTick);
 }
 document.addEventListener('keydown', event => {
-  if (event.code !== 'Space' || !reader || !reader.auto) return;
+  if (event.code !== 'Space' || !reader || !reader.auto || event.target?.closest?.('input, select, button, textarea')) return;
   event.preventDefault();
   if (!event.repeat) pauseAutoRead();
 });
@@ -602,7 +732,7 @@ document.addEventListener('keyup', event => {
   resumeAutoRead();
 });
 if (typeof window !== 'undefined') window.addEventListener('blur', () => { if (reader && reader.autoPaused) resumeAutoRead(); });
-async function openReader() {
+async function openReader(push = true) {
   if (!state.chapters.length) { toast('请先添加章节'); return; }
   if (reader) return;
   let progress = null;
@@ -614,22 +744,30 @@ async function openReader() {
   reader = {
     heights: new Array(n).fill(0), offsets: new Array(n).fill(0), totalHeight: 0,
     windowStart: -1, windowEnd: -1, force: true, tocActive: -1,
-    saved: null, saveTimer: null, auto: false, autoPaused: false, speed: settings.speed, raf: null, lastTick: 0, autoPos: 0, autoPx: 0, autoLast: null
+    saved: null, saveTimer: null, auto: false, autoPaused: false, speed: settings.speed, appearance: settings.appearance, raf: null, lastTick: 0, autoPos: 0, autoPx: 0, autoLast: null
   };
   const overlay = document.createElement('div');
   overlay.id = 'readerOverlay';
   overlay.className = 'reader-overlay';
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 650px)').matches) {
+    overlay.classList.add('toc-hidden', 'settings-hidden');
+  }
   overlay.innerHTML = `<div class="reader-bar"><button class="mini" data-action="reader-close">返回</button><button class="mini" data-action="reader-toc-toggle">目录</button><strong>${esc(state.project.title)}</strong><span class="subtle" id="readerProgress"></span><button class="mini" data-action="reader-settings-toggle">设置</button></div>
     <div class="reader-body"><aside class="reader-toc"><div class="reader-panel-head">目录</div><div class="reader-toc-list" id="readerTocList">${state.chapters.map((c, i) => `<button class="reader-toc-item" data-action="reader-jump" data-index="${i}">${i + 1}. ${esc(c.title)}</button>`).join('')}</div></aside>
     <div class="reader-scroll" id="readerScroll"><div class="reader-flow" id="readerFlow"><div id="readerWindow"></div></div></div>
     <aside class="reader-settings"><div class="reader-panel-head">设置</div>
+      <div class="reader-settings-section"><h3>阅读外观</h3><div id="readerAppearanceControls">${appearanceControls(settings.appearance)}</div>
+      <button type="button" class="mini" data-action="reader-appearance-reset">恢复外观默认值</button></div>
+      <div class="reader-settings-section"><h3>自动翻阅</h3>
       <label class="form-check"><input class="form-check-input" type="checkbox" id="readerAuto" ${settings.auto ? 'checked' : ''}> <span class="form-check-label">自动阅读</span></label>
       <div class="field" style="margin-top:14px"><label class="form-label" for="readerSpeed">自动阅读速度：<span id="readerSpeedValue">${settings.speed}</span></label>
-      <input type="range" class="form-range" id="readerSpeed" min="30" max="200" step="10" value="${settings.speed}"></div>
-      <p class="subtle">开启后页面按设定速度自动向下滚动，到全书末尾自动停止。</p>
+      <input type="range" class="form-range" id="readerSpeed" min="10" max="200" step="10" value="${settings.speed}"></div>
+      <p class="subtle">开启后页面按设定速度自动向下滚动，到全书末尾自动停止。</p></div>
     </aside></div>`;
   document.body.append(overlay);
+  applyReaderAppearance();
   document.body.style.overflow = 'hidden';
+  setRoute('/projects/' + state.project.id + '/read', push);
   layoutReader();
   const scroll = $('#readerScroll');
   scroll.addEventListener('scroll', onReaderScroll);
@@ -645,20 +783,33 @@ async function openReader() {
     if (settings.auto) setAutoRead(true);
   });
 }
-async function closeReader() {
+if (typeof window !== 'undefined') {
+  let readerResizeTimer;
+  window.addEventListener('resize', () => {
+    if (!reader) return;
+    clearTimeout(readerResizeTimer);
+    readerResizeTimer = setTimeout(relayoutReader, 150);
+  });
+}
+async function closeReader(popHistory = true) {
   if (!reader) return;
   clearTimeout(reader.saveTimer);
   if (reader.raf) cancelAnimationFrame(reader.raf);
-  saveReaderProgress();
+  await saveReaderProgress();
   const overlay = $('#readerOverlay');
   if (overlay) overlay.remove();
   document.body.style.overflow = '';
   reader = null;
+  const readPath = state.project ? '/projects/' + state.project.id + '/read' : '';
+  if (popHistory && typeof history !== 'undefined' && typeof location !== 'undefined' && location.pathname === readPath) {
+    history.back();
+    return;
+  }
+  if (!popHistory) return;
+  await refreshProjects();
   if (state.view === 'project' && state.project) {
-    const projectId = state.project.id;
-    api('/projects/' + projectId + '/reading').then(reading => {
-      if (state.view === 'project' && state.project?.id === projectId) { state.reading = reading; renderProject(); }
-    }).catch(() => {});
+    state.reading = await api('/projects/' + state.project.id + '/reading').catch(() => null);
+    renderProject();
   }
 }
 let currentImportFiles = [], currentImportPages = [];
@@ -679,7 +830,7 @@ function importForm() {
 }
 function bookmarkletCode() {
   const origin = typeof location === 'undefined' ? 'http://localhost:3000' : location.origin;
-  return `javascript:(async()=>{try{const post=d=>fetch('${origin}/api/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>{if(!r.ok)throw new Error();return r.json()});const b64=async s=>{const r=await fetch(s);if(!r.ok)throw 0;const b=await r.blob();if(!/^image\\//.test(b.type)||b.size>5242880)throw 0;return new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok({mime:b.type,data:String(f.result).split(',')[1]});f.onerror=no;f.readAsDataURL(b)})};if((document.contentType||'').startsWith('image/')){await post({url:location.href,title:(document.title||'封面图片').slice(0,200),kind:'image',cover:await b64(location.href)});return alert('封面图片已发送到墨栈，请在墨栈点“设为封面”')}const pick=()=>{const m=document.querySelector('meta[property="og:image"]');if(m&&m.content)return m.content;const img=[...document.images].find(i=>/cover|封面|book/i.test(i.src+' '+i.className+' '+i.alt)&&i.naturalWidth>=80);return img?img.src:''};const src=pick();const d={url:location.href,title:document.title.slice(0,200),html:document.documentElement.outerHTML};if(src){try{d.cover=await b64(new URL(src,location.href).href)}catch{}}await post(d);alert('已发送到墨栈，请回到墨栈导入')}catch{alert('发送失败：请确认墨栈已启动并允许本地访问')}})()`;
+  return `javascript:(async()=>{try{const pack=async obj=>{const bytes=new TextEncoder().encode(JSON.stringify(obj));const toB64=u8=>{let s='';for(let i=0;i<u8.length;i+=32768)s+=String.fromCharCode.apply(null,u8.subarray(i,i+32768));return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')};if(typeof CompressionStream==='function'){const z=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());return 'gz.'+toB64(z)}return 'raw.'+toB64(bytes)};const b64=async s=>{const r=await fetch(s);if(!r.ok)throw 0;const b=await r.blob();if(!/^image\\//.test(b.type)||b.size>5242880)throw 0;return new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok({mime:b.type,data:String(f.result).split(',')[1]});f.onerror=no;f.readAsDataURL(b)})};let payload;if((document.contentType||'').startsWith('image/')){payload={url:location.href,title:(document.title||'封面图片').slice(0,200),kind:'image',coverUrl:location.href};try{payload.cover=await b64(location.href)}catch{}}else{const pick=()=>{const m=document.querySelector('meta[property="og:image"]');if(m&&m.content)return m.content;const img=[...document.images].find(i=>/cover|封面|book/i.test(i.src+' '+i.className+' '+i.alt)&&i.naturalWidth>=80);return img?img.src:''};const src=pick();payload={url:location.href,title:document.title.slice(0,200),html:document.documentElement.outerHTML};if(src){payload.coverUrl=new URL(src,location.href).href;try{payload.cover=await b64(payload.coverUrl)}catch{}}}let code=await pack(payload);if(code.length>1400000&&payload.cover){delete payload.cover;code=await pack(payload)}if(code.length>1900000){alert('页面内容过大，无法通过书签发送');return}const w=window.open('${origin}/inbox-receive.html#'+code,'novel_inbox','width=460,height=420');if(!w)alert('浏览器拦截了弹出窗口，请允许墨栈弹出窗口后再点一次书签')}catch{alert('发送失败：请确认墨栈已启动并允许本地访问')}})()`;
 }
 function inboxRows() {
   return state.inbox.length ? state.inbox.map(item => `<div class="log-row"><div class="row-title"><strong>${esc(item.title || (item.kind === 'image' ? '封面图片' : '未命名网页'))}</strong><span class="subtle">${esc(item.url)}</span></div>
@@ -693,11 +844,24 @@ async function refreshInbox() {
   if (list) list.innerHTML = inboxRows();
 }
 function webForm() {
-  modal('网页导入', `<p class="subtle" style="margin-bottom:12px">受 Cloudflare 等验证保护的站点无法由服务端直接抓取。改在你的浏览器里打开目标页面，点击书签把页面内容发送到墨栈解析。</p>
-    <div class="field"><label class="form-label">① 添加书签（只需一次）</label><p class="subtle">把按钮拖到浏览器书签栏，或复制代码后新建书签。</p>
-      <div class="actions"><a class="btn-soft" href="${esc(bookmarkletCode())}">发送到墨栈</a>${btn('复制书签代码', 'copy-bookmarklet', '', 'mini')}</div></div>
-    <div class="field"><label class="form-label">② 在目标页面点击书签</label><p class="subtle">打开小说章节页，等正文加载完成后点击书签栏的「发送到墨栈」。需要封面时：在浏览器打开封面图片地址（或带封面的详情页），点击同一个书签，封面会一起发送到墨栈。</p></div>
-    <div class="field"><label class="form-label">③ 导入待处理的网页</label><div id="inboxList">${inboxRows()}</div>
+  modal('网页导入', `<p class="subtle" style="margin-bottom:12px">有些网站有 Cloudflare 等验证，墨栈服务端抓不到。这时让你的浏览器自己打开页面，再用一个小书签把网页内容“寄”回墨栈解析，步骤如下：</p>
+    <div class="field"><label class="form-label">第 1 步：添加「发送到墨栈」书签（只做一次）</label>
+      <ol class="subtle" style="margin:6px 0 8px;padding-left:18px;line-height:1.8">
+        <li>点下面的「复制书签代码」按钮，出现“书签代码已复制”提示即可。</li>
+        <li>在浏览器书签栏的空白处右键，选「添加网页…」（Edge 为「添加此页…」，Firefox 为「添加书签…」）；书签栏没显示的话先按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> 打开。</li>
+        <li>名称填「发送到墨栈」，网址一栏粘贴（<kbd>Ctrl</kbd> + <kbd>V</kbd>）刚复制的代码，点保存。</li>
+      </ol>
+      <p class="subtle" style="margin:0 0 8px">注意：不要用拖拽按钮的方式添加——部分浏览器会把墨栈网址存成书签，点了只会打开墨栈。如果之前这样加过，请删掉旧书签重新按上面步骤添加。</p>
+      <div class="actions">${btn('复制书签代码', 'copy-bookmarklet', 'copy', 'btn-main')}</div></div>
+    <div class="field"><label class="form-label">第 2 步：在小说页面上点这个书签</label>
+      <ol class="subtle" style="margin:6px 0 0;padding-left:18px;line-height:1.8">
+        <li>在浏览器新标签页打开小说章节页，等正文显示出来。</li>
+        <li>点一下书签栏里的「发送到墨栈」，会弹出一个墨栈小窗口自动把页面内容传回，显示“已发送到墨栈”后自动关闭，小说页面本身不会跳转。若浏览器提示是否允许弹出窗口，请选择允许。</li>
+        <li>回到墨栈这个窗口，刚发送的网页会出现在下面的列表里；如果没看到，点「刷新列表」。</li>
+      </ol></div>
+    <div class="field"><label class="form-label">第 3 步：在下面列表里点「导入」</label>
+      <p class="subtle" style="margin:0 0 8px">网页会被解析成章节加入本项目。需要封面时：打开书的详情页或封面图片地址，同样点一次书签，列表里出现“封面图片”后点「设为封面」。</p>
+      <div id="inboxList">${inboxRows()}</div>
       <div class="actions" style="margin-top:8px">${btn('刷新列表', 'inbox-refresh', '', 'mini')}</div></div>
     <details class="field"><summary class="subtle">直接由服务端抓取（仅适用于无需验证的站点）</summary>
       ${input('url', '网页地址', '', 'type="url" required placeholder="https://"')}
@@ -737,6 +901,11 @@ document.addEventListener('change', async event => {
   if (event.target.id === 'fileEncoding' || event.target.id === 'importType') await readImportFile();
 });
 document.addEventListener('input', event => {
+  const key = event.target.dataset?.appearance;
+  if (reader && key && event.target.type === 'range') {
+    const output = $('#value-' + key);
+    if (output) output.textContent = event.target.value + (event.target.dataset.unit || '');
+  }
   if (event.target.id === 'f-text') { currentImportPages = []; currentImportFiles = []; $('#fileSummary').textContent = ''; }
 });
 function cleanForm(onlySelected = false) {
@@ -795,7 +964,7 @@ function confirmDeleteProjects(ids) {
     else await api('/projects/bulk-delete', 'POST', { ids });
     ids.forEach(id => projectSelected.delete(id));
     dialog.close();
-    if (state.project && ids.includes(state.project.id)) { await goHome(); }
+    if (state.project && ids.includes(state.project.id)) { await goHome(false); }
     else {
       await refreshProjects();
       if (state.view === 'home') renderHome();
@@ -883,7 +1052,13 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('change', event => {
   const el = event.target;
-  if (el.id === 'selectAll') {
+  if (reader && el.dataset?.appearance) {
+    const key = el.dataset.appearance;
+    if (!(key in READER_DEFAULTS)) return;
+    reader.appearance[key] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+    relayoutReader();
+    saveReaderSettings();
+  } else if (el.id === 'selectAll') {
     visibleChapters().forEach(c => el.checked ? selected.add(c.id) : selected.delete(c.id));
     syncSelection();
   } else if (el.id === 'projectSelectAll') {
@@ -929,8 +1104,25 @@ document.addEventListener('click', async event => {
       case 'edit-project-manage': projectForm(true, state.projects.find(p => p.id === id)); break;
       case 'delete-project-manage': confirmDeleteProjects([id]); break;
       case 'open-project': await openProject(id); break;
+      case 'open-project-reader': await openProjectReader(id); break;
       case 'new-project': projectForm(); break;
       case 'edit-project': projectForm(true); break;
+      case 'remove-cover-preview': {
+        const preview = $('#coverPreview');
+        if (!preview) break;
+        preview.dataset.original = preview.innerHTML;
+        preview.dataset.remove = '1';
+        preview.innerHTML = `<div class="cover-removed"><span>保存后将移除封面</span><button type="button" class="mini" data-action="undo-remove-cover">撤销</button></div>`;
+        break;
+      }
+      case 'undo-remove-cover': {
+        const preview = $('#coverPreview');
+        if (!preview) break;
+        delete preview.dataset.remove;
+        preview.innerHTML = preview.dataset.original || '';
+        delete preview.dataset.original;
+        break;
+      }
       case 'close': dialog.close(); break;
       case 'tab-chapters': state.tab = 'chapters'; renderProject(); break;
       case 'tab-logs': state.tab = 'logs'; renderProject(); break;
@@ -940,8 +1132,16 @@ document.addEventListener('click', async event => {
       case 'reader': await openReader(); break;
       case 'reader-close': await closeReader(); break;
       case 'reader-jump': jumpToChapter(Number(el.dataset.index)); break;
-      case 'reader-toc-toggle': $('#readerOverlay')?.classList.toggle('toc-hidden'); break;
-      case 'reader-settings-toggle': $('#readerOverlay')?.classList.toggle('settings-hidden'); break;
+      case 'reader-toc-toggle': $('#readerOverlay')?.classList.toggle('toc-hidden'); relayoutReader(); break;
+      case 'reader-settings-toggle': $('#readerOverlay')?.classList.toggle('settings-hidden'); relayoutReader(); break;
+      case 'reader-appearance-reset':
+        if (reader) {
+          reader.appearance = { ...READER_DEFAULTS };
+          relayoutReader();
+          $('#readerAppearanceControls').innerHTML = appearanceControls(reader.appearance);
+          saveReaderSettings();
+        }
+        break;
       case 'import': importForm(); break;
       case 'web-import': webForm(); break;
       case 'inbox-refresh': await refreshInbox(); break;
@@ -964,7 +1164,7 @@ document.addEventListener('click', async event => {
       }
       case 'copy-bookmarklet': {
         await navigator.clipboard.writeText(bookmarkletCode());
-        toast('书签代码已复制');
+        toast('书签代码已复制，请粘贴到书签的网址栏');
         break;
       }
       case 'web-direct-import': {
@@ -997,4 +1197,9 @@ document.addEventListener('click', async event => {
     }
   } catch (error) { toast(error.message); }
 });
-goHome().catch(error => { $('#main').innerHTML = '<div class="empty-state">无法加载书库，请刷新页面重试。</div>'; toast(error.message); });
+if (typeof location !== 'undefined' && typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => { if (dialog.open) dialog.close(); applyRoute(); });
+  applyRoute();
+} else {
+  goHome().catch(error => { $('#main').innerHTML = '<div class="empty-state">无法加载书库，请刷新页面重试。</div>'; toast(error.message); });
+}

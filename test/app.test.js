@@ -19,6 +19,41 @@ function listen(server) {
 }
 function close(server) { return new Promise(resolve => server.close(resolve)); }
 
+test('书库按最近阅读时间排序，未读项目按最近更新时间排序', async () => {
+  const db = openDatabase(':memory:');
+  const server = createServer(createApp({ database: db }));
+  const base = await listen(server);
+  const request = async (url, method = 'GET', body) => {
+    const response = await fetch(base + '/api' + url, {
+      method, headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    assert.ok(response.ok);
+    return response.status === 204 ? null : response.json();
+  };
+  try {
+    const first = await request('/projects', 'POST', { title: '甲' });
+    const second = await request('/projects', 'POST', { title: '乙' });
+    db.exec("UPDATE projects SET content_updated_at = '2026-01-01 00:00:00' WHERE id = " + first.id);
+    db.exec("UPDATE projects SET content_updated_at = '2026-01-02 00:00:00' WHERE id = " + second.id);
+    assert.deepEqual((await request('/projects')).map(p => p.id), [second.id, first.id]);
+    const chapter = await request('/projects/' + first.id + '/chapters', 'POST', { title: '第一章', content: '正文' });
+    db.exec("UPDATE projects SET content_updated_at = '2026-01-03 00:00:00' WHERE id = " + first.id);
+    await request('/projects/' + first.id + '/reading', 'PUT', { chapterId: chapter.id, position: 0.5 });
+    db.exec("UPDATE reading_progress SET updated_at = '2026-02-01 00:00:00' WHERE project_id = " + first.id);
+    assert.deepEqual((await request('/projects')).map(p => p.id), [first.id, second.id]);
+    const other = await request('/projects/' + second.id + '/chapters', 'POST', { title: '第一章', content: '正文' });
+    await request('/projects/' + second.id + '/reading', 'PUT', { chapterId: other.id, position: 0.5 });
+    db.exec("UPDATE reading_progress SET updated_at = '2026-02-02 00:00:00' WHERE project_id = " + second.id);
+    assert.deepEqual((await request('/projects')).map(p => p.id), [second.id, first.id]);
+    await request('/projects/' + first.id + '/activity', 'POST');
+    assert.deepEqual((await request('/projects')).map(p => p.id), [second.id, first.id]);
+  } finally {
+    await close(server);
+    db.close();
+  }
+});
+
 test('章节识别与文本清理', () => {
   assert.deepEqual(splitText('第一章 开始\r\n正文一\r\n第 2 节 继续\n正文二'), [
     { title: '第一章 开始', content: '正文一' }, { title: '第 2 节 继续', content: '正文二' }
@@ -168,6 +203,16 @@ test('项目、章节、清理、导出和删除完整流程', async t => {
   assert.equal(list[0].title, '第二章');
   assert.equal(list[1].content, '正文');
   assert.equal((await request(chapters + '/' + list[0].id, 'PUT', { title: '新标题', content: '新正文' })).status, 200);
+  const inserted = await request(chapters, 'POST', { title: '插到最前', content: '插入正文', position: 1 });
+  assert.equal(inserted.status, 201);
+  list = (await request(chapters)).body;
+  assert.equal(list[0].title, '插到最前');
+  assert.equal(list.length, 3);
+  assert.equal((await request(chapters + '/' + inserted.body.id, 'PUT', { title: '插到最前', content: '插入正文', position: 3 })).status, 200);
+  list = (await request(chapters)).body;
+  assert.equal(list[2].title, '插到最前');
+  assert.equal((await request(chapters, 'POST', { title: '越界', content: 'x', position: 9 })).status, 400);
+  assert.equal((await request(chapters + '/' + inserted.body.id, 'PUT', { title: '插到最前', content: '插入正文', position: 0 })).status, 400);
   const exported = await fetch(base + '/api/export/' + id);
   assert.equal(exported.status, 200);
   assert.match(await exported.text(), /新标题/);
@@ -210,6 +255,8 @@ test('导出 TXT 带前言简介与 EPUB 元数据', async t => {
   assert.match(opf, /<dc:creator opf:role="aut">作者甲<\/dc:creator>/);
   assert.match(opf, /<dc:description>这是一段简介。/);
   assert.match(opf, /<meta name="cover" content="cover-image"\/>/);
+  assert.doesNotMatch(opf, /<itemref idref="cover"/);
+  assert.match(opf, /<spine toc="ncx">\s*<itemref idref="preface"\/>/);
   assert.match(await zip.file('OEBPS/preface.xhtml').async('string'), /<p>第二段简介。<\/p>/);
   assert.match(await zip.file('OEBPS/chapter-1.xhtml').async('string'), /<h2>第一章 开始<\/h2>\n<p>正文一<\/p>/);
   const ncx = await zip.file('OEBPS/toc.ncx').async('string');
@@ -255,6 +302,10 @@ test('封面：书签抓取封面、自动缓存与 EPUB 嵌入', async t => {
   assert.equal(Boolean(applied.body.has_local_cover), true);
   assert.equal((await request('/inbox')).body.length, 0);
   assert.equal((await request('/projects/' + project.id + '/cover/from-inbox', 'POST', { inboxId: coverInbox.body.id })).status, 404);
+  const urlCover = await request('/inbox', 'POST', { url: 'https://example.com/page.html', title: '网页封面', html: '<article><p>第一章 甲</p><p>正文</p></article>', coverUrl: imageBase + '/cover.jpg' });
+  assert.equal(urlCover.status, 201);
+  assert.equal(urlCover.body.has_cover, true);
+  assert.equal((await request('/inbox', 'POST', { url: imageBase + '/bad.jpg', title: '图片', kind: 'image', coverUrl: imageBase + '/blocked.jpg' })).status, 400);
   const coverRes = await fetch(base + '/api/projects/' + project.id + '/cover');
   assert.equal(coverRes.headers.get('content-type'), 'image/jpeg');
   assert.ok(Buffer.from(await coverRes.arrayBuffer()).equals(jpeg));
@@ -318,6 +369,21 @@ test('总阅读记录章节与位置', async t => {
   assert.equal((await request('/projects/' + project.id + '/reading', 'PUT', { chapterId: chapters[0].id, position: 1.5 })).status, 400);
   await request('/projects/' + project.id, 'DELETE');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reading_progress').get().n, 0);
+});
+
+test('前端路由回退到单页应用', async t => {
+  const db = openDatabase(':memory:');
+  const server = createServer(createApp({ database: db }));
+  const base = await listen(server);
+  t.after(async () => { await close(server); db.close(); });
+  for (const route of ['/', '/projects/12', '/projects/12/read', '/changelog']) {
+    const res = await fetch(base + route);
+    assert.equal(res.status, 200, route);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+    assert.match(await res.text(), /<main id="main"/);
+  }
+  assert.equal((await fetch(base + '/api/nope')).status, 404);
+  assert.equal((await fetch(base + '/missing.js')).status, 404);
 });
 
 test('项目管理：内容变化时间、阅读进度与批量删除', async t => {

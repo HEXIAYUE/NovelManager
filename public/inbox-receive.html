@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>发送到墨栈</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; font: 15px/1.7 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; background: #f4f6f4; color: #26302b; }
+    .card { width: 100%; max-width: 360px; padding: 26px 24px; border-radius: 14px; background: #fff; border: 1px solid #dde5df; box-shadow: 0 12px 32px rgba(31, 61, 45, .1); text-align: center; }
+    .mark { width: 44px; height: 44px; margin: 0 auto 12px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: #e7f3ec; color: #2c7a55; }
+    .mark svg { width: 24px; height: 24px; }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    p { margin: 0; color: #5b6a62; font-size: 14px; }
+    button { margin-top: 16px; padding: 7px 18px; border: 1px solid #cfdcd4; border-radius: 8px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+    button:hover { background: #f1f6f3; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #171c19; color: #e4ece7; }
+      .card { background: #202723; border-color: #313c36; box-shadow: none; }
+      .mark { background: #24382e; color: #7fd0a6; }
+      p { color: #9db0a5; }
+      button { background: #28322c; border-color: #3a463f; }
+      button:hover { background: #313d36; }
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5c3-1 6-.5 8 2 2-2.5 5-3 8-2v14c-3-1-6-.5-8 2-2-2.5-5-3-8-2zM12 7v14"/></svg></div>
+    <h1 id="title">正在发送到墨栈…</h1>
+    <p id="msg">请稍候，页面内容正在传回墨栈。</p>
+    <button id="closeBtn" type="button" hidden>关闭窗口</button>
+  </main>
+  <script>
+  (function () {
+    const title = document.getElementById('title');
+    const msg = document.getElementById('msg');
+    const closeBtn = document.getElementById('closeBtn');
+    closeBtn.addEventListener('click', () => window.close());
+    function fail(text) { title.textContent = '发送失败'; msg.textContent = text; closeBtn.hidden = false; }
+    function fromBase64(text) {
+      const binary = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    }
+    async function decode(code) {
+      const dot = code.indexOf('.');
+      if (dot < 0) throw new Error('书签携带的内容无效，请重新复制书签代码更新书签');
+      const mode = code.slice(0, dot), bytes = fromBase64(code.slice(dot + 1));
+      if (mode === 'gz') {
+        if (typeof DecompressionStream !== 'function') throw new Error('当前浏览器版本过旧，无法解压网页内容');
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return JSON.parse(await new Response(stream).text());
+      }
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    (async () => {
+      const code = location.hash.slice(1);
+      if (!code) { fail('请从小说页面上的「发送到墨栈」书签打开本页。'); return; }
+      try {
+        const payload = await decode(code);
+        history.replaceState(null, '', location.pathname);
+        const response = await fetch('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || '墨栈拒绝了这次发送');
+        title.textContent = '已发送到墨栈';
+        msg.textContent = payload.kind === 'image' ? '封面图片已发送，回到墨栈列表点「设为封面」。' : '可以关闭本窗口，回到墨栈网页导入列表点击「导入」。';
+        setTimeout(() => window.close(), 1500);
+      } catch (error) {
+        fail(error.message || '发送失败');
+      }
+    })();
+  })();
+  </script>
+</body>
+</html>

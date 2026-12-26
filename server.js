@@ -16,6 +16,10 @@ function createApp({ database = openDatabase(), exportDir = path.join(__dirname,
   app.use('/api/export', exportRoutes(store, exportDir));
   app.get('/vendor/bootstrap.min.css', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'bootstrap', 'dist', 'css', 'bootstrap.min.css')));
   app.use(express.static(path.join(__dirname, 'public')));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/vendor') || path.extname(req.path)) return next();
+    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  });
   app.use('/api', (_req, res) => res.status(404).json({ error: '接口不存在' }));
   app.use((error, _req, res, _next) => {
     const status = error.status || (error.type === 'entity.too.large' ? 413 : 500);

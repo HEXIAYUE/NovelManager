@@ -4,6 +4,13 @@ const { splitText, importHtml, importHtmlPages } = require('../services/local-im
 const { importWebPage } = require('../services/web-import');
 const { cleanText } = require('../services/cleaner');
 
+function parsePosition(value, max) {
+  if (value === undefined || value === null || value === '') return max;
+  const position = Number(value);
+  if (!Number.isSafeInteger(position) || position < 1 || position > max) throw new HttpError(400, `序号需为 1 到 ${max} 之间的整数`);
+  return position;
+}
+
 module.exports = function chapterRoutes(store) {
   const router = express.Router({ mergeParams: true });
   const { db } = store;
@@ -12,7 +19,9 @@ module.exports = function chapterRoutes(store) {
   router.post('/', (req, res) => {
     const title = field(req.body.title, '章节标题', 200, true).trim();
     const content = field(req.body.content, '正文', 5000000);
-    const [id] = store.addChapters(req.params.projectId, [{ title, content }], '新增章节');
+    const count = store.chapters(req.params.projectId).length;
+    const position = parsePosition(req.body.position, count + 1);
+    const [id] = store.addChapters(req.params.projectId, [{ title, content }], '新增章节', position);
     res.status(201).json(store.chapter(req.params.projectId, id));
   });
   router.post('/import', (req, res) => {
@@ -120,8 +129,12 @@ module.exports = function chapterRoutes(store) {
     requireChapter(store, req.params.projectId, req.params.id);
     const title = field(req.body.title, '章节标题', 200, true).trim();
     const content = field(req.body.content, '正文', 5000000);
+    const count = store.chapters(req.params.projectId).length;
+    const hasPosition = req.body.position !== undefined && req.body.position !== null && req.body.position !== '';
+    const position = hasPosition ? parsePosition(req.body.position, count) : null;
     store.transaction(() => {
       db.prepare('UPDATE chapters SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(title, content, req.params.id);
+      if (position !== null) store.placeChapter(req.params.projectId, Number(req.params.id), position);
       store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '编辑章节', title);
     });

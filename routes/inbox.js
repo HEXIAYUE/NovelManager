@@ -1,6 +1,6 @@
 const express = require('express');
 const { field, HttpError } = require('./helpers');
-const { imageType } = require('../services/exporter');
+const { imageType, fetchCoverImage } = require('../services/exporter');
 
 const LIMIT = 20;
 
@@ -18,7 +18,7 @@ module.exports = function inboxRoutes(store) {
   router.get('/', (_req, res) => {
     res.json(db.prepare('SELECT id, url, title, length(html) AS size, kind, (cover_mime IS NOT NULL) AS has_cover, created_at FROM web_inbox ORDER BY id DESC').all());
   });
-  router.post('/', (req, res) => {
+  router.post('/', async (req, res) => {
     const url = field(req.body.url, '网页地址', 2048, true).trim();
     let address;
     try { address = new URL(url); } catch { throw new HttpError(400, '网页地址无效'); }
@@ -33,6 +33,15 @@ module.exports = function inboxRoutes(store) {
       const mime = imageType(bytes);
       if (!mime || bytes.length > 5 * 1024 * 1024) throw new HttpError(400, '封面须为 5 MB 以内的 JPG、PNG、WebP 或 GIF 图片');
       cover = { bytes, mime };
+    }
+    if (!cover && typeof req.body.coverUrl === 'string' && req.body.coverUrl.length <= 2048) {
+      try {
+        const address = new URL(req.body.coverUrl);
+        if (['http:', 'https:'].includes(address.protocol)) {
+          const fetched = await fetchCoverImage(address.href);
+          if (fetched) cover = { bytes: fetched.data, mime: fetched.type };
+        }
+      } catch {}
     }
     const html = field(req.body.html, '网页内容', 10000000, kind !== 'image');
     if (kind === 'image' && !cover) throw new HttpError(400, '图片条目缺少图片数据');

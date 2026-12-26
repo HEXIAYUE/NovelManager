@@ -6,7 +6,7 @@ module.exports = function projectRoutes(store) {
   const router = express.Router();
   const { db } = store;
   router.get('/', (_req, res) => {
-    res.json(db.prepare(`SELECT p.id, p.title, p.author, p.description, p.created_at, p.updated_at, p.content_updated_at,
+    res.json(db.prepare(`SELECT p.id, p.title, p.author, p.description, p.created_at, p.updated_at, p.content_updated_at, p.activity_at,
       (p.cover_mime IS NOT NULL OR p.cover_url IS NOT NULL) AS has_cover, (p.cover_mime IS NOT NULL) AS has_local_cover, p.cover_version, p.cover_url, COUNT(c.id) AS chapter_count,
       COALESCE(SUM(length(c.content)), 0) AS word_count,
       rp.chapter_id AS read_chapter_id, rp.position AS read_position, rp.updated_at AS read_updated_at,
@@ -15,7 +15,7 @@ module.exports = function projectRoutes(store) {
       FROM projects p LEFT JOIN chapters c ON c.project_id = p.id
       LEFT JOIN reading_progress rp ON rp.project_id = p.id
       LEFT JOIN chapters rc ON rc.id = rp.chapter_id AND rc.project_id = p.id
-      GROUP BY p.id ORDER BY p.updated_at DESC, p.id DESC`).all());
+      GROUP BY p.id ORDER BY COALESCE(rp.updated_at, p.content_updated_at, p.updated_at) DESC, p.id DESC`).all());
   });
   router.post('/', (req, res) => {
     const title = field(req.body.title, '项目名称', 200, true).trim();
@@ -42,6 +42,11 @@ module.exports = function projectRoutes(store) {
     res.json({ count: ids.length });
   });
   router.get('/:id', (req, res) => res.json(requireProject(store, req.params.id)));
+  router.post('/:id/activity', (req, res) => {
+    requireProject(store, req.params.id);
+    store.touchActivity(req.params.id);
+    res.sendStatus(204);
+  });
   router.get('/:id/reading', (req, res) => {
     requireProject(store, req.params.id);
     const row = db.prepare('SELECT chapter_id, position, updated_at FROM reading_progress WHERE project_id = ?').get(req.params.id);
@@ -54,6 +59,7 @@ module.exports = function projectRoutes(store) {
     if (!Number.isFinite(position) || position < 0 || position > 1) throw new HttpError(400, '阅读位置无效');
     db.prepare(`INSERT INTO reading_progress (project_id, chapter_id, position, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(project_id) DO UPDATE SET chapter_id = excluded.chapter_id, position = excluded.position, updated_at = CURRENT_TIMESTAMP`).run(req.params.id, chapterId, position);
+    store.touchActivity(req.params.id);
     res.json({ chapter_id: chapterId, position });
   });
   router.get('/:id/cover', (req, res) => {

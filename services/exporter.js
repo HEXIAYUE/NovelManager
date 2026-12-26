@@ -89,7 +89,6 @@ async function buildEpub(project, chapters, cover) {
     zip.file(`OEBPS/${name}`, coverInfo.data);
     manifest.push(`<item id="cover-image" href="${name}" media-type="${coverInfo.type}"/>`, '<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>');
     zip.file('OEBPS/cover.xhtml', xhtmlPage(project.title, `<div style="text-align:center"><img src="${name}" alt="${escapeXml(project.title)}"/></div>`));
-    spine.push('<itemref idref="cover" linear="yes"/>');
   }
   if (description) {
     manifest.push('<item id="preface" href="preface.xhtml" media-type="application/xhtml+xml"/>');

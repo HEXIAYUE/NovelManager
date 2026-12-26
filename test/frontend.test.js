@@ -29,11 +29,21 @@ test('工作台渲染与章节表单调用正确接口', async () => {
       if (url === '/api/projects/1') result = project;
       if (url === '/api/projects') result = [{ ...project, chapter_count: 0, word_count: 0 }];
       if (options.method === 'POST') result = { id: 2 };
-      return { ok: true, status: 200, json: async () => result };
+      return { ok: true, status: url.endsWith('/activity') ? 204 : 200, json: async () => result };
     }
   });
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   vm.runInContext(source, context);
+  const formatTime = value => vm.runInContext('fmtTime(' + JSON.stringify(value) + ')', context);
+  assert.equal(formatTime('2026-12-27 01:30:00'), formatTime('2026-12-27T09:30:00+08:00'));
+  assert.equal(formatTime('2026-12-27 01:30:00.123'), formatTime('2026-12-27T01:30:00.123Z'));
+  context.localStorage = { getItem: () => JSON.stringify({ appearance: { fontSize: 99, lineHeight: 2.2, width: 900, font: 'serif', palette: 'sepia', indent: false } }) };
+  const appearance = vm.runInContext('readerSettings().appearance', context);
+  assert.equal(appearance.fontSize, 28);
+  assert.equal(appearance.lineHeight, 2.2);
+  assert.equal(appearance.width, 900);
+  assert.equal(appearance.indent, false);
+  assert.match(vm.runInContext('appearanceControls(readerSettings().appearance)', context), /value="sepia" selected/);
   await vm.runInContext('goHome()', context);
   assert.match(element('#main').innerHTML, /小说整理工作台/);
   await vm.runInContext('openProject(1)', context);
@@ -50,13 +60,14 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   assert.equal(vm.runInContext('selected.has(1) && !selected.has(2)', context), true);
   vm.runInContext('chapterForm()', context);
   assert.equal(element('#dialog').open, true);
+  assert.match(element('#dialogBody').innerHTML, /name="position"[^>]*type="number"/);
   vm.runInContext("toast('图片下载失败')", context);
   assert.equal(element('#dialogError').textContent, '图片下载失败');
   assert.equal(element('#dialogError').hidden, false);
-  await vm.runInContext("submitHandler(new FormData({title:'第一章', content:'正文'}))", context);
-  const post = calls.find(c => c.method === 'POST');
+  await vm.runInContext("submitHandler(new FormData({title:'第一章', content:'正文', position:'1'}))", context);
+  const post = calls.find(c => c.method === 'POST' && c.url === '/api/projects/1/chapters');
   assert.equal(post.url, '/api/projects/1/chapters');
-  assert.deepEqual(JSON.parse(post.body), { title: '第一章', content: '正文' });
+  assert.deepEqual(JSON.parse(post.body), { title: '第一章', content: '正文', position: 1 });
   for (const form of ['importForm()', 'webForm()', 'cleanForm()']) {
     vm.runInContext(form, context);
     assert.ok(element('#dialogBody').innerHTML.includes('modalForm'));
@@ -64,6 +75,13 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   vm.runInContext('projectForm()', context);
   assert.match(element('#dialogBody').innerHTML, /class="req"/);
   assert.match(element('#dialogBody').innerHTML, /required-note/);
+  vm.runInContext("projectForm(true, { id: 1, title: '封面书', has_cover: 1, cover_version: 2, cover_url: null })", context);
+  assert.match(element('#dialogBody').innerHTML, /data-action="remove-cover-preview"/);
+  assert.doesNotMatch(element('#dialogBody').innerHTML, /name="removeCover"/);
+  assert.equal(vm.runInContext("JSON.stringify(parseRoute('/projects/3'))", context), '{"view":"project","id":3}');
+  assert.equal(vm.runInContext("JSON.stringify(parseRoute('/projects/3/read'))", context), '{"view":"project","id":3,"read":true}');
+  assert.equal(vm.runInContext("parseRoute('/changelog').view", context), 'changelog');
+  assert.equal(vm.runInContext("parseRoute('/').view", context), 'home');
   vm.runInContext('openChangelog()', context);
   assert.match(element('#main').innerHTML, /版本更新/);
   assert.match(element('#main').innerHTML, /V1\.2\.0/);
@@ -75,6 +93,12 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   await vm.runInContext('goHome()', context);
   assert.match(element('#main').innerHTML, /data-action="toggle-manage"/);
   assert.doesNotMatch(element('#main').innerHTML, /data-project-check/);
+  vm.runInContext("state.projects[0].chapter_count = 2; renderHome(); renderSidebar();", context);
+  assert.match(element('#main').innerHTML, /最近更新/);
+  assert.doesNotMatch(element('#main').innerHTML, /最近操作/);
+  assert.match(element('#main').innerHTML, /data-action="open-project-reader"/);
+  assert.match(element('#main').innerHTML, /点击编辑/);
+  assert.match(element('#sideProjects').innerHTML, /data-action="open-project-reader"/);
   vm.runInContext("state.manage = true; renderHome();", context);
   assert.match(element('#main').innerHTML, /data-project-check="1"/);
   assert.match(element('#main').innerHTML, /data-action="edit-project-manage"/);
@@ -87,6 +111,8 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   assert.match(vm.runInContext('inboxRows()', context), /data-action="inbox-import" data-id="10"/);
   assert.match(vm.runInContext('bookmarkletCode()', context), /contentType/);
   assert.match(vm.runInContext('bookmarkletCode()', context), /kind:'image'/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /\/inbox-receive\.html#/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /CompressionStream/);
   await vm.runInContext('openProject(1)', context);
   vm.runInContext("state.chapters = [{id: 1, title: '第一章', content: ''}]; state.project.has_local_cover = false; exportForm();", context);
   assert.match(element('#dialogBody').innerHTML, /没有本地封面/);
