@@ -24,6 +24,16 @@ const selected = new Set();
 const projectSelected = new Set();
 const VERSIONS = [
   {
+    version: '1.1.1', date: '2026-12-27', title: 'EPUB 封面修复',
+    items: [
+      '修复 EPUB 导出后阅读软件不显示封面的问题：被站点拦截的网络封面改用书签抓取或本地封面上传，EPUB 同时写入 meta cover 与 guide 封面引用',
+      '网络封面直链在服务器可下载时自动缓存为本地封面；下载时伪装浏览器请求头并按文件头识别图片类型',
+      '网页导入书签支持抓取封面：在封面图片页点书签可把图片发送到墨栈并「设为封面」，带封面的详情页/章节页导入时自动写入封面',
+      '上传 WebP 封面时自动转为 JPEG（阅读的 EPUB 解析只认 JPG/PNG/GIF）',
+      '导出弹窗在没有本地封面时给出提示'
+    ]
+  },
+  {
     version: '1.1.0', date: '2026-12-27', title: '项目管理与体验增强',
     items: [
       '新增“版本更新”页面，集中展示每个版本的更新内容',
@@ -161,9 +171,28 @@ function coverVisual(p, extra = '') {
   return `<div class="book-cover ${extra}" style="--cover-hue:${hue}"><div class="cover-placeholder">${icon('book')}<span>${esc(p.title)}</span></div>
     ${source ? `<img src="${esc(source)}" alt="" data-cover-image>` : ''}</div>`;
 }
-function readCoverFile(file) {
-  if (!file) return Promise.resolve(null);
-  if (file.size > 5 * 1024 * 1024) return Promise.reject(new Error('封面不能超过 5 MB'));
+function convertWebpCover(file) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        resolve(canvas.toDataURL('image/jpeg', 0.92).split(',')[1]);
+      } catch { resolve(null); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+async function readCoverFile(file) {
+  if (!file) return null;
+  if (file.size > 5 * 1024 * 1024) throw new Error('封面不能超过 5 MB');
+  if (file.type === 'image/webp') {
+    const data = await convertWebpCover(file);
+    if (data) return data;
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1]);
@@ -596,12 +625,12 @@ function importForm() {
 }
 function bookmarkletCode() {
   const origin = typeof location === 'undefined' ? 'http://localhost:3000' : location.origin;
-  return `javascript:(()=>{const post=d=>fetch('${origin}/api/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>{if(!r.ok)throw new Error();return r.json()});post({url:location.href,title:document.title.slice(0,200),html:document.documentElement.outerHTML}).then(()=>alert('已发送到墨栈，请回到墨栈导入')).catch(()=>alert('发送失败：请确认墨栈已启动并允许本地访问'))})()`;
+  return `javascript:(async()=>{try{const post=d=>fetch('${origin}/api/inbox',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>{if(!r.ok)throw new Error();return r.json()});const b64=async s=>{const r=await fetch(s);if(!r.ok)throw 0;const b=await r.blob();if(!/^image\\//.test(b.type)||b.size>5242880)throw 0;return new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok({mime:b.type,data:String(f.result).split(',')[1]});f.onerror=no;f.readAsDataURL(b)})};if((document.contentType||'').startsWith('image/')){await post({url:location.href,title:(document.title||'封面图片').slice(0,200),kind:'image',cover:await b64(location.href)});return alert('封面图片已发送到墨栈，请在墨栈点“设为封面”')}const pick=()=>{const m=document.querySelector('meta[property="og:image"]');if(m&&m.content)return m.content;const img=[...document.images].find(i=>/cover|封面|book/i.test(i.src+' '+i.className+' '+i.alt)&&i.naturalWidth>=80);return img?img.src:''};const src=pick();const d={url:location.href,title:document.title.slice(0,200),html:document.documentElement.outerHTML};if(src){try{d.cover=await b64(new URL(src,location.href).href)}catch{}}await post(d);alert('已发送到墨栈，请回到墨栈导入')}catch{alert('发送失败：请确认墨栈已启动并允许本地访问')}})()`;
 }
 function inboxRows() {
-  return state.inbox.length ? state.inbox.map(item => `<div class="log-row"><div class="row-title"><strong>${esc(item.title || '未命名网页')}</strong><span class="subtle">${esc(item.url)}</span></div>
-    <span class="subtle">${Math.max(1, Math.round(item.size / 1024))} KB</span>
-    <div class="row-actions"><button class="mini" type="button" data-action="inbox-import" data-id="${item.id}">导入</button><button class="mini" type="button" data-action="inbox-delete" data-id="${item.id}">移除</button></div></div>`).join('')
+  return state.inbox.length ? state.inbox.map(item => `<div class="log-row"><div class="row-title"><strong>${esc(item.title || (item.kind === 'image' ? '封面图片' : '未命名网页'))}</strong><span class="subtle">${esc(item.url)}</span></div>
+    <span class="subtle">${item.kind === 'image' ? '封面图片' : Math.max(1, Math.round(item.size / 1024)) + ' KB'}</span>
+    <div class="row-actions">${item.kind === 'image' ? `<button class="mini" type="button" data-action="inbox-cover" data-id="${item.id}">设为封面</button>` : `<button class="mini" type="button" data-action="inbox-import" data-id="${item.id}">导入</button>`}<button class="mini" type="button" data-action="inbox-delete" data-id="${item.id}">移除</button></div></div>`).join('')
     : '<div class="panel-empty">暂无待导入网页</div>';
 }
 async function refreshInbox() {
@@ -613,7 +642,7 @@ function webForm() {
   modal('网页导入', `<p class="subtle" style="margin-bottom:12px">受 Cloudflare 等验证保护的站点无法由服务端直接抓取。改在你的浏览器里打开目标页面，点击书签把页面内容发送到墨栈解析。</p>
     <div class="field"><label class="form-label">① 添加书签（只需一次）</label><p class="subtle">把按钮拖到浏览器书签栏，或复制代码后新建书签。</p>
       <div class="actions"><a class="btn-soft" href="${esc(bookmarkletCode())}">发送到墨栈</a>${btn('复制书签代码', 'copy-bookmarklet', '', 'mini')}</div></div>
-    <div class="field"><label class="form-label">② 在目标页面点击书签</label><p class="subtle">打开小说章节页，等正文加载完成后点击书签栏的「发送到墨栈」。</p></div>
+    <div class="field"><label class="form-label">② 在目标页面点击书签</label><p class="subtle">打开小说章节页，等正文加载完成后点击书签栏的「发送到墨栈」。需要封面时：在浏览器打开封面图片地址（或带封面的详情页），点击同一个书签，封面会一起发送到墨栈。</p></div>
     <div class="field"><label class="form-label">③ 导入待处理的网页</label><div id="inboxList">${inboxRows()}</div>
       <div class="actions" style="margin-top:8px">${btn('刷新列表', 'inbox-refresh', '', 'mini')}</div></div>
     <details class="field"><summary class="subtle">直接由服务端抓取（仅适用于无需验证的站点）</summary>
@@ -668,7 +697,9 @@ function cleanForm(onlySelected = false) {
 }
 function exportForm() {
   if (!state.chapters.length) { toast('请先添加章节'); return; }
-  modal('导出整本小说', `<p class="subtle" style="margin-bottom:12px">TXT 通用，开头会带“前言”写入简介；EPUB 会把封面、书名、作者和简介写入电子书，导入阅读软件可直接显示封面。</p>
+  const coverNote = state.project.has_local_cover ? ''
+    : '<p class="subtle" style="margin-bottom:12px">提示：当前项目没有本地封面。只填了网络封面链接时，EPUB 会尝试由服务器下载，若被目标站点拦截（如 Cloudflare 验证）将没有封面；可在项目设置上传本地封面，或用网页导入里的书签在封面图片页抓取封面。</p>';
+  modal('导出整本小说', `<p class="subtle" style="margin-bottom:12px">TXT 通用，开头会带“前言”写入简介；EPUB 会把封面、书名、作者和简介写入电子书，导入阅读软件可直接显示封面。</p>${coverNote}
     <div class="export-options">${btn('导出 TXT', 'export-txt', 'download', 'btn-soft')}${btn('导出 EPUB', 'export-epub', 'download', 'btn-soft')}</div>`, '', null, true);
 }
 function deleteSelected() {
@@ -861,6 +892,12 @@ document.addEventListener('click', async event => {
       case 'inbox-import': {
         const result = await api(chapterPath() + '/web-import', 'POST', { inboxId: id, authorized: true });
         dialog.close(); await reloadProject(); toast(`已导入 ${result.count} 章`);
+        break;
+      }
+      case 'inbox-cover': {
+        const result = await api('/projects/' + state.project.id + '/cover/from-inbox', 'POST', { inboxId: id });
+        state.project = result;
+        dialog.close(); await reloadProject(); toast('封面已更新');
         break;
       }
       case 'inbox-delete': {

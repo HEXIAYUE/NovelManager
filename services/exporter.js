@@ -11,7 +11,31 @@ function buildText(project, chapters) {
 }
 
 const escapeXml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch]);
-const COVER_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
+const COVER_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
+
+function imageType(bytes) {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6))) return 'image/gif';
+  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+async function fetchCoverImage(url) {
+  const { origin } = new URL(url);
+  const response = await axios.get(url, {
+    timeout: 12000, responseType: 'arraybuffer', maxContentLength: 5 * 1024 * 1024,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      Accept: 'image/avif,image/webp,image/png,image/*,*/*;q=0.8',
+      Referer: origin + '/'
+    }
+  });
+  const data = Buffer.from(response.data || []);
+  if (!data.length || data.length > 5 * 1024 * 1024) return null;
+  const type = imageType(data);
+  return type ? { data, type } : null;
+}
 
 function paragraphs(text) {
   return String(text ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => `<p>${escapeXml(line)}</p>`).join('\n');
@@ -32,15 +56,14 @@ ${body}
 
 async function resolveCover(project, cover) {
   if (cover?.cover_data?.length) {
-    const type = COVER_TYPES[cover.cover_mime] ? cover.cover_mime : 'image/jpeg';
-    return { data: Buffer.from(cover.cover_data), type, ext: COVER_TYPES[type] };
+    const data = Buffer.from(cover.cover_data);
+    const type = imageType(data) || (COVER_TYPES[cover.cover_mime] ? cover.cover_mime : 'image/jpeg');
+    return { data, type, ext: COVER_TYPES[type] };
   }
   if (!project.cover_url) return null;
   try {
-    const response = await axios.get(project.cover_url, { timeout: 10000, responseType: 'arraybuffer', maxContentLength: 5 * 1024 * 1024 });
-    const type = String(response.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-    if (!COVER_TYPES[type] || !response.data?.length) return null;
-    return { data: Buffer.from(response.data), type, ext: COVER_TYPES[type] };
+    const fetched = await fetchCoverImage(project.cover_url);
+    return fetched ? { ...fetched, ext: COVER_TYPES[fetched.type] } : null;
   } catch { return null; }
 }
 
@@ -102,6 +125,7 @@ async function buildEpub(project, chapters, cover) {
   <spine toc="ncx">
     ${spine.join('\n    ')}
   </spine>
+  ${coverInfo ? '<guide><reference type="cover" title="封面" href="cover.xhtml"/></guide>' : ''}
 </package>
 `);
   zip.file('OEBPS/toc.ncx', `<?xml version="1.0" encoding="utf-8"?>
@@ -116,4 +140,4 @@ async function buildEpub(project, chapters, cover) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-module.exports = { buildText, buildEpub };
+module.exports = { buildText, buildEpub, imageType, fetchCoverImage };

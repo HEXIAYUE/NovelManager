@@ -72,5 +72,15 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   assert.match(element('#main').innerHTML, /项目管理/);
   assert.match(element('#main').innerHTML, /data-project-check="1"/);
   assert.match(element('#main').innerHTML, /最近内容变化/);
+  vm.runInContext("state.inbox = [{ id: 9, url: 'https://x/cover.jpg', title: '封面图片', kind: 'image', size: 0, has_cover: 1 }, { id: 10, url: 'https://x/1.html', title: '第一章', size: 2048 }];", context);
+  assert.match(vm.runInContext('inboxRows()', context), /data-action="inbox-cover" data-id="9"/);
+  assert.match(vm.runInContext('inboxRows()', context), /data-action="inbox-import" data-id="10"/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /contentType/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /kind:'image'/);
+  await vm.runInContext('openProject(1)', context);
+  vm.runInContext("state.chapters = [{id: 1, title: '第一章', content: ''}]; state.project.has_local_cover = false; exportForm();", context);
+  assert.match(element('#dialogBody').innerHTML, /没有本地封面/);
+  vm.runInContext('state.project.has_local_cover = true; exportForm();', context);
+  assert.doesNotMatch(element('#dialogBody').innerHTML, /没有本地封面/);
   assert.ok(events.click && events.submit);
 });

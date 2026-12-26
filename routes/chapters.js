@@ -53,7 +53,7 @@ module.exports = function chapterRoutes(store) {
   router.post('/web-import', async (req, res) => {
     if (req.body.authorized !== true) throw new HttpError(400, '请确认已获准使用网页内容');
     const fromInbox = req.body.inboxId !== undefined;
-    const pending = fromInbox ? db.prepare('SELECT id, url, title, html FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
+    const pending = fromInbox ? db.prepare('SELECT id, url, title, html, cover_data, cover_mime FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
     if (fromInbox && !pending) throw new HttpError(404, '待导入网页不存在或已导入');
     const url = fromInbox ? '' : field(req.body.url, '网页地址', 2048, true);
     let items;
@@ -66,7 +66,14 @@ module.exports = function chapterRoutes(store) {
       throw new HttpError(400, '章节数量或长度无效');
     }
     const ids = store.addChapters(req.params.projectId, items, '网页导入');
-    if (fromInbox) db.prepare('DELETE FROM web_inbox WHERE id = ?').run(pending.id);
+    if (fromInbox) {
+      const local = db.prepare('SELECT cover_mime FROM projects WHERE id = ?').get(req.params.projectId);
+      if (pending.cover_data && !local?.cover_mime) {
+        db.prepare('UPDATE projects SET cover_data = ?, cover_mime = ?, cover_url = NULL, cover_version = cover_version + 1 WHERE id = ?').run(pending.cover_data, pending.cover_mime, req.params.projectId);
+        store.log(req.params.projectId, '更新封面', '来自网页书签');
+      }
+      db.prepare('DELETE FROM web_inbox WHERE id = ?').run(pending.id);
+    }
     res.status(201).json({ count: ids.length });
   });
   router.post('/reorder', (req, res) => {

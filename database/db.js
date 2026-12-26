@@ -31,7 +31,8 @@ function openDatabase(filename = path.join(__dirname, '..', 'data', 'novels', 'l
     CREATE TABLE IF NOT EXISTS web_inbox (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
-      html TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      html TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      kind TEXT NOT NULL DEFAULT 'page', cover_data BLOB, cover_mime TEXT
     );
     CREATE TABLE IF NOT EXISTS reading_progress (
       project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -49,12 +50,16 @@ function openDatabase(filename = path.join(__dirname, '..', 'data', 'novels', 'l
     db.exec('ALTER TABLE projects ADD COLUMN content_updated_at TEXT');
     db.exec('UPDATE projects SET content_updated_at = COALESCE((SELECT MAX(updated_at) FROM chapters WHERE project_id = projects.id), created_at)');
   }
+  const inboxColumns = new Set(db.prepare('PRAGMA table_info(web_inbox)').all().map(c => c.name));
+  if (!inboxColumns.has('kind')) db.exec("ALTER TABLE web_inbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'");
+  if (!inboxColumns.has('cover_data')) db.exec('ALTER TABLE web_inbox ADD COLUMN cover_data BLOB');
+  if (!inboxColumns.has('cover_mime')) db.exec('ALTER TABLE web_inbox ADD COLUMN cover_mime TEXT');
   return db;
 }
 
 function createStore(db) {
   const project = id => db.prepare(`SELECT id, title, author, description, created_at, updated_at, content_updated_at,
-    (cover_mime IS NOT NULL OR cover_url IS NOT NULL) AS has_cover, cover_version, cover_url FROM projects WHERE id = ?`).get(id);
+    (cover_mime IS NOT NULL OR cover_url IS NOT NULL) AS has_cover, (cover_mime IS NOT NULL) AS has_local_cover, cover_version, cover_url FROM projects WHERE id = ?`).get(id);
   const chapters = id => db.prepare('SELECT * FROM chapters WHERE project_id = ? ORDER BY position, id').all(id);
   const chapter = (projectId, id) => db.prepare('SELECT * FROM chapters WHERE project_id = ? AND id = ?').get(projectId, id);
   function touch(id) {

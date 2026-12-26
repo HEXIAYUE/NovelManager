@@ -223,6 +223,75 @@ test('导出 TXT 带前言简介与 EPUB 元数据', async t => {
   assert.ok(!Object.keys(plainEpub.files).some(name => name.includes('cover') || name.includes('preface')));
 });
 
+test('封面：书签抓取封面、自动缓存与 EPUB 嵌入', async t => {
+  const db = openDatabase(':memory:');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-cover-test-'));
+  const server = createServer(createApp({ database: db, exportDir: dir }));
+  const base = await listen(server);
+  const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==', 'base64');
+  const imageServer = createServer((req, res) => {
+    if (req.url === '/blocked.jpg') { res.writeHead(403); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+    res.end(jpeg);
+  });
+  const imageBase = await listen(imageServer);
+  t.after(async () => { await close(server); await close(imageServer); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const request = async (url, method = 'GET', body) => {
+    const res = await fetch(base + '/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    return { status: res.status, body: res.status === 204 ? null : await res.json() };
+  };
+  const project = (await request('/projects', 'POST', { title: '封面项目' })).body;
+  assert.equal(Boolean(project.has_local_cover), false);
+  const coverInbox = await request('/inbox', 'POST', { url: imageBase + '/cover.jpg', title: '封面图片', kind: 'image', cover: { mime: 'image/jpeg', data: jpeg.toString('base64') } });
+  assert.equal(coverInbox.status, 201);
+  assert.equal(coverInbox.body.kind, 'image');
+  assert.equal((await request('/inbox', 'POST', { url: 'https://example.com/x', kind: 'image' })).status, 400);
+  assert.equal((await request('/inbox', 'POST', { url: 'https://example.com/y', kind: 'image', cover: { data: 'not-base64!' } })).status, 400);
+  const inbox = (await request('/inbox')).body;
+  assert.equal(inbox[0].kind, 'image');
+  assert.equal(inbox[0].has_cover, 1);
+  const applied = await request('/projects/' + project.id + '/cover/from-inbox', 'POST', { inboxId: coverInbox.body.id });
+  assert.equal(applied.status, 200);
+  assert.equal(Boolean(applied.body.has_local_cover), true);
+  assert.equal((await request('/inbox')).body.length, 0);
+  assert.equal((await request('/projects/' + project.id + '/cover/from-inbox', 'POST', { inboxId: coverInbox.body.id })).status, 404);
+  const coverRes = await fetch(base + '/api/projects/' + project.id + '/cover');
+  assert.equal(coverRes.headers.get('content-type'), 'image/jpeg');
+  assert.ok(Buffer.from(await coverRes.arrayBuffer()).equals(jpeg));
+
+  await request('/projects/' + project.id + '/chapters/import', 'POST', { text: '第一章\n正文' });
+  const zip = await JSZip.loadAsync(Buffer.from(await (await fetch(base + '/api/export/' + project.id + '/epub')).arrayBuffer()));
+  assert.ok(Object.keys(zip.files).includes('OEBPS/cover.jpg'));
+  const opf = await zip.file('OEBPS/content.opf').async('string');
+  assert.match(opf, /<meta name="cover" content="cover-image"\/>/);
+  assert.match(opf, /<item id="cover-image" href="cover\.jpg" media-type="image\/jpeg"\/>/);
+  assert.match(opf, /<reference type="cover" title="封面" href="cover\.xhtml"\/>/);
+  assert.ok((await zip.file('OEBPS/cover.jpg').async('nodebuffer')).equals(jpeg));
+
+  const p2 = (await request('/projects', 'POST', { title: '书签带封面' })).body;
+  const pageInbox = await request('/inbox', 'POST', { url: 'https://example.com/book/1.html', title: '第一章', html: '<div class="content"><p>第一章 开始</p><p>正文</p></div>', cover: { data: jpeg.toString('base64') } });
+  assert.equal((await request('/projects/' + p2.id + '/chapters/web-import', 'POST', { inboxId: pageInbox.body.id, authorized: true })).status, 201);
+  assert.equal(Boolean((await request('/projects/' + p2.id)).body.has_local_cover), true);
+  const pageInbox2 = await request('/inbox', 'POST', { url: 'https://example.com/book/2.html', title: '第二章', html: '<div class="content"><p>第二章 继续</p><p>正文</p></div>', cover: { data: jpeg.toString('base64') } });
+  await request('/projects/' + project.id + '/chapters/web-import', 'POST', { inboxId: pageInbox2.body.id, authorized: true });
+  assert.equal((await request('/projects/' + project.id)).body.cover_version, applied.body.cover_version);
+
+  const p3 = (await request('/projects', 'POST', { title: '在线封面' })).body;
+  await request('/projects/' + p3.id + '/chapters/import', 'POST', { text: '第一章\n正文' });
+  const cached = await request('/projects/' + p3.id + '/cover-url', 'PUT', { url: imageBase + '/cover.jpg' });
+  assert.equal(cached.status, 200);
+  assert.equal(Boolean(cached.body.has_local_cover), true);
+  assert.equal(cached.body.cover_url, null);
+  const p4 = (await request('/projects', 'POST', { title: '被拦截封面' })).body;
+  await request('/projects/' + p4.id + '/chapters/import', 'POST', { text: '第一章\n正文' });
+  const blocked = await request('/projects/' + p4.id + '/cover-url', 'PUT', { url: imageBase + '/blocked.jpg' });
+  assert.equal(blocked.status, 200);
+  assert.equal(Boolean(blocked.body.has_local_cover), false);
+  assert.equal(blocked.body.cover_url, imageBase + '/blocked.jpg');
+  const blockedZip = await JSZip.loadAsync(Buffer.from(await (await fetch(base + '/api/export/' + p4.id + '/epub')).arrayBuffer()));
+  assert.ok(!Object.keys(blockedZip.files).some(name => name.includes('cover')));
+});
+
 test('总阅读记录章节与位置', async t => {
   const db = openDatabase(':memory:');
   const server = createServer(createApp({ database: db }));
@@ -346,11 +415,14 @@ test('项目封面上传、读取、替换和移除', async t => {
   assert.ok(replaced.cover_version > updated.cover_version);
   const remote = await request('/projects/' + project.id + '/cover-url', 'PUT', { url: imageUrl });
   assert.equal(remote.status, 200);
-  const linked = await remote.json();
-  assert.equal(linked.has_cover, 1);
-  assert.equal(linked.cover_url, new URL(imageUrl).href);
-  assert.equal(imageRequests, 0);
-  assert.equal((await request(coverUrl, 'GET')).status, 404);
+  const cached = await remote.json();
+  assert.equal(cached.has_cover, 1);
+  assert.equal(cached.has_local_cover, 1);
+  assert.equal(cached.cover_url, null);
+  assert.equal(imageRequests, 1);
+  const cachedImage = await request(coverUrl, 'GET');
+  assert.equal(cachedImage.status, 200);
+  assert.deepEqual(Buffer.from(await cachedImage.arrayBuffer()), Buffer.from(png, 'base64'));
   const removed = await (await request(coverUrl, 'DELETE')).json();
   assert.equal(removed.has_cover, 0);
   assert.equal((await request(coverUrl, 'GET')).status, 404);

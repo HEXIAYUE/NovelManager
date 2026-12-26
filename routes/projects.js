@@ -1,20 +1,13 @@
 const express = require('express');
 const { requireProject, field, HttpError } = require('./helpers');
-
-function imageType(bytes) {
-  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6))) return 'image/gif';
-  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  return null;
-}
+const { imageType, fetchCoverImage } = require('../services/exporter');
 
 module.exports = function projectRoutes(store) {
   const router = express.Router();
   const { db } = store;
   router.get('/', (_req, res) => {
     res.json(db.prepare(`SELECT p.id, p.title, p.author, p.description, p.created_at, p.updated_at, p.content_updated_at,
-      (p.cover_mime IS NOT NULL OR p.cover_url IS NOT NULL) AS has_cover, p.cover_version, p.cover_url, COUNT(c.id) AS chapter_count,
+      (p.cover_mime IS NOT NULL OR p.cover_url IS NOT NULL) AS has_cover, (p.cover_mime IS NOT NULL) AS has_local_cover, p.cover_version, p.cover_url, COUNT(c.id) AS chapter_count,
       COALESCE(SUM(length(c.content)), 0) AS word_count,
       rp.chapter_id AS read_chapter_id, rp.position AS read_position, rp.updated_at AS read_updated_at,
       rc.title AS read_chapter_title,
@@ -95,9 +88,33 @@ module.exports = function projectRoutes(store) {
     if (!['http:', 'https:'].includes(address.protocol) || address.username || address.password) {
       throw new HttpError(400, '请输入 HTTP 或 HTTPS 图片直链');
     }
+    let cached = null;
+    try { cached = await fetchCoverImage(address.href); } catch {}
+    if (cached) {
+      store.transaction(() => {
+        db.prepare('UPDATE projects SET cover_data = ?, cover_mime = ?, cover_url = NULL, cover_version = cover_version + 1 WHERE id = ?').run(cached.data, cached.type, req.params.id);
+        store.log(req.params.id, '更新封面', '在线图片已缓存到本地');
+      });
+    } else {
+      store.transaction(() => {
+        db.prepare('UPDATE projects SET cover_data = NULL, cover_mime = NULL, cover_url = ?, cover_version = cover_version + 1 WHERE id = ?').run(address.href, req.params.id);
+        store.log(req.params.id, '更新封面', '在线图片链接');
+      });
+    }
+    res.json(store.project(req.params.id));
+  });
+  router.post('/:id/cover/from-inbox', (req, res) => {
+    requireProject(store, req.params.id);
+    const pending = db.prepare('SELECT id, cover_data, cover_mime FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0);
+    if (!pending) throw new HttpError(404, '待处理的图片不存在或已使用');
+    if (!pending.cover_data) throw new HttpError(400, '该条目没有封面图片');
+    const bytes = Buffer.from(pending.cover_data);
+    const mime = imageType(bytes);
+    if (!mime || bytes.length > 5 * 1024 * 1024) throw new HttpError(400, '封面须为 5 MB 以内的 JPG、PNG、WebP 或 GIF 图片');
     store.transaction(() => {
-      db.prepare('UPDATE projects SET cover_data = NULL, cover_mime = NULL, cover_url = ?, cover_version = cover_version + 1 WHERE id = ?').run(address.href, req.params.id);
-      store.log(req.params.id, '更新封面', '在线图片链接');
+      db.prepare('UPDATE projects SET cover_data = ?, cover_mime = ?, cover_url = NULL, cover_version = cover_version + 1 WHERE id = ?').run(bytes, mime, req.params.id);
+      db.prepare('DELETE FROM web_inbox WHERE id = ?').run(pending.id);
+      store.log(req.params.id, '更新封面', '来自浏览器抓取');
     });
     res.json(store.project(req.params.id));
   });
