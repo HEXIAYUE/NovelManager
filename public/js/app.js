@@ -19,8 +19,34 @@ const paths = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const $ = selector => document.querySelector(selector);
-const state = { projects: [], project: null, chapters: [], logs: [], inbox: [], tab: 'chapters', search: '' };
+const state = { view: 'home', projects: [], project: null, chapters: [], logs: [], inbox: [], reading: null, tab: 'chapters', search: '' };
 const selected = new Set();
+const projectSelected = new Set();
+const VERSIONS = [
+  {
+    version: '1.1.0', date: '2026-12-27', title: '项目管理与体验增强',
+    items: [
+      '新增“版本更新”页面，集中展示每个版本的更新内容',
+      '新增“项目管理”页面：查看全部项目，编辑项目信息，支持单个删除与多选批量删除',
+      '小说书库卡片与项目页新增“最近内容变化时间”和“阅读进度”展示',
+      '弹窗必填项标注：必填字段带红色 * 提示，底部注明“带 * 的为必填项”，填写前即可识别',
+      '修复自动阅读低速抖动问题，支持按住空格暂停、松开继续，阅读位置记录更精确'
+    ]
+  },
+  {
+    version: '1.0.0', date: '2026-12-27', title: '首个版本',
+    items: [
+      '小说书库：新建、编辑、删除小说项目，支持上传本地封面（5 MB 以内）或填写网络封面直链',
+      '本地导入：选择 HTML/TXT 文件或粘贴文本，多文件按文件名排序并合并跨页章节，自动识别格式与编码',
+      '网页导入：书签取页发送到待导入收件箱，或对无验证站点直接由服务端抓取',
+      '通用正文解析：按正文密度定位正文、过滤导航与广告噪声，识别“第X章”“楔子”“番外”“Chapter N”等标题并忽略卷名',
+      '章节管理：新增、编辑、阅读、删除、搜索，批量清理广告行/空行/去重，拖动排序与输入序号排序',
+      '连续阅读：虚拟列表只渲染可视区域，左侧目录跳转高亮，右侧设置自动阅读开关与速度，自动记录当前章节和章内位置',
+      '导出：TXT（开头带前言简介）与 EPUB（写入封面、书名、作者、简介元数据），支持导出选中章节',
+      '处理记录日志、SQLite 本地存储与自动化测试'
+    ]
+  }
+];
 const dialog = $('#dialog');
 let submitHandler, toastTimer;
 document.addEventListener('error', event => {
@@ -28,6 +54,27 @@ document.addEventListener('error', event => {
 }, true);
 
 document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
+if ($('#versionLabel')) $('#versionLabel').textContent = 'V' + VERSIONS[0].version;
+function fmtTime(value) {
+  if (!value) return '暂无';
+  const date = new Date(String(value).replace(' ', 'T') + 'Z');
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function progressText(p) {
+  if (!p.read_chapter_id || !p.chapter_count) return '未开始阅读';
+  const index = p.read_chapter_index || 1;
+  const percent = Math.min(100, Math.round(((index - 1 + (p.read_position || 0)) / p.chapter_count) * 100));
+  return `第 ${index} / ${p.chapter_count} 章 · ${percent}%`;
+}
+function projectReadingText(chapters, reading) {
+  if (!reading || !chapters.length) return '未开始阅读';
+  const index = chapters.findIndex(c => c.id === reading.chapter_id);
+  if (index < 0) return '未开始阅读';
+  const percent = Math.min(100, Math.round(((index + (reading.position || 0)) / chapters.length) * 100));
+  return `第 ${index + 1} / ${chapters.length} 章 · ${percent}%`;
+}
 async function api(path, method = 'GET', body) {
   const response = await fetch('/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!response.ok) {
@@ -57,17 +104,20 @@ function modal(title, content, submitLabel, handler, wide = false) {
   clearTimeout(toastTimer);
   $('#toast').classList.remove('show');
   dialog.classList.toggle('wide', wide);
+  const hasRequired = content.includes('class="req"');
   $('#dialogBody').innerHTML = `<form id="modalForm"><div class="dialog-head"><h2 id="dialogTitle">${esc(title)}</h2><button type="button" class="dialog-close" data-action="close" aria-label="关闭">${icon('close')}</button></div>
-    <div class="dialog-content">${content}</div><div class="dialog-error" id="dialogError" role="alert" hidden></div><div class="dialog-actions">${btn('关闭', 'close', '', 'btn-soft')}
+    <div class="dialog-content">${content}</div><div class="dialog-error" id="dialogError" role="alert" hidden></div><div class="dialog-actions">${hasRequired ? '<span class="subtle required-note">带 <em class="req">*</em> 的为必填项</span>' : ''}${btn('关闭', 'close', '', 'btn-soft')}
     ${submitLabel ? `<button class="btn-main" type="submit">${esc(submitLabel)}</button>` : ''}</div></form>`;
   submitHandler = handler;
   if (!dialog.open) dialog.showModal();
 }
 function input(name, label, value = '', opts = '') {
-  return `<div class="field"><label class="form-label" for="f-${name}">${label}</label><input class="form-control" id="f-${name}" name="${name}" value="${esc(value)}" ${opts}></div>`;
+  const required = /\brequired\b/.test(opts);
+  return `<div class="field"><label class="form-label" for="f-${name}">${label}${required ? '<em class="req" title="必填">*</em>' : ''}</label><input class="form-control" id="f-${name}" name="${name}" value="${esc(value)}" ${opts}></div>`;
 }
 function area(name, label, value = '', opts = '') {
-  return `<div class="field"><label class="form-label" for="f-${name}">${label}</label><textarea class="form-control" id="f-${name}" name="${name}" ${opts.includes('rows=') ? '' : 'rows="5"'} ${opts}>${esc(value)}</textarea></div>`;
+  const required = /\brequired\b/.test(opts);
+  return `<div class="field"><label class="form-label" for="f-${name}">${label}${required ? '<em class="req" title="必填">*</em>' : ''}</label><textarea class="form-control" id="f-${name}" name="${name}" ${opts.includes('rows=') ? '' : 'rows="5"'} ${opts}>${esc(value)}</textarea></div>`;
 }
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'modalForm') return;
@@ -83,7 +133,9 @@ document.addEventListener('submit', async event => {
 });
 async function refreshProjects() { state.projects = await api('/projects'); renderSidebar(); }
 function renderSidebar() {
-  $('#homeLink').classList.toggle('active', !state.project);
+  $('#homeLink').classList.toggle('active', state.view === 'home' && !state.project);
+  $('#manageLink')?.classList.toggle('active', state.view === 'manage');
+  $('#changelogLink')?.classList.toggle('active', state.view === 'changelog');
   $('#sideProjects').innerHTML = state.projects.length ? state.projects.map(p =>
     `<button class="side-project ${state.project?.id === p.id ? 'active' : ''}" data-action="open-project" data-id="${p.id}">${icon('book')}<span>${esc(p.title)}</span></button>`).join('') : '<div class="side-empty">暂无项目</div>';
 }
@@ -135,21 +187,21 @@ function renderHome() {
   $('#crumb').textContent = '小说书库';
   const count = state.projects.reduce((sum, p) => sum + p.chapter_count, 0);
   const words = state.projects.reduce((sum, p) => sum + p.word_count, 0);
-  $('#main').innerHTML = `<section class="hero">${art}<div class="hero-copy"><div class="eyebrow">Novel workspace</div><h1>小说整理工作台</h1><p>集中管理小说项目，整理章节与文本，轻松导出完整作品。</p></div></section>
+  $('#main').innerHTML = `<section class="hero">${art}<div class="hero-copy"><div class="eyebrow">Novel workspace</div><h1>小说整理工作台</h1><p>可通过爬虫获取在线小说，或导入本地小说，集中管理小说项目，整理章节与文本，轻松导出完整作品。</p></div></section>
     <div class="stats">${stat('小说项目', state.projects.length, 'book')}${stat('章节总数', count, 'file')}${stat('正文字符', words.toLocaleString('zh-CN'), 'layers')}</div>
     <div class="section-head"><div><h2>我的小说</h2><p class="subtle">选择项目继续整理</p></div>${btn('新建项目', 'new-project', 'plus', 'btn-main')}</div>
-    ${state.projects.length ? `<div class="project-grid">${state.projects.map(p => `<button class="project-card" data-action="open-project" data-id="${p.id}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div><div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div></button>`).join('')}</div>` :
+    ${state.projects.length ? `<div class="project-grid">${state.projects.map(p => `<button class="project-card" data-action="open-project" data-id="${p.id}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div><div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近一次内容变化">${icon('clock')}最近变化 ${fmtTime(p.content_updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div></button>`).join('')}</div>` :
     `<div class="empty-state"><div class="empty-icon">${icon('folder')}</div><h3>书库还没有小说</h3><p class="subtle">创建第一个项目，然后导入或编写章节。</p>${btn('创建第一个项目', 'new-project', 'plus', 'btn-main')}</div>`}`;
 }
 async function goHome() {
-  selected.clear();
-  state.project = null; state.tab = 'chapters'; state.search = '';
+  selected.clear(); projectSelected.clear();
+  state.view = 'home'; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderHome(); $('#sidebar').classList.remove('open');
 }
 async function openProject(id) {
   selected.clear();
-  const [project, chapters, logs] = await Promise.all([api('/projects/' + id), api('/projects/' + id + '/chapters'), api('/projects/' + id + '/logs')]);
-  state.project = project; state.chapters = chapters; state.logs = logs; state.tab = 'chapters'; state.search = '';
+  const [project, chapters, logs, reading] = await Promise.all([api('/projects/' + id), api('/projects/' + id + '/chapters'), api('/projects/' + id + '/logs'), api('/projects/' + id + '/reading')]);
+  state.view = 'project'; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderProject(); $('#sidebar').classList.remove('open');
 }
 async function reloadProject() {
@@ -197,7 +249,7 @@ function chapterRows() {
 function renderProject() {
   const p = state.project;
   $('#crumb').textContent = '小说书库 / ' + p.title;
-  $('#main').innerHTML = `<div class="page-head"><div class="project-heading">${coverVisual(p, 'detail-cover')}<div><div class="eyebrow">Project workspace</div><h1>${esc(p.title)}</h1><p class="subtle">${esc(p.author || '未填写作者')} · ${state.chapters.length} 章</p>${p.description ? `<p class="subtle">${esc(p.description)}</p>` : ''}</div></div>
+  $('#main').innerHTML = `<div class="page-head"><div class="project-heading">${coverVisual(p, 'detail-cover')}<div><div class="eyebrow">Project workspace</div><h1>${esc(p.title)}</h1><p class="subtle">${esc(p.author || '未填写作者')} · ${state.chapters.length} 章</p><p class="subtle project-meta">最近内容变化：${fmtTime(p.content_updated_at)} · 阅读进度：${projectReadingText(state.chapters, state.reading)}</p>${p.description ? `<p class="subtle">${esc(p.description)}</p>` : ''}</div></div>
     <div class="actions">${btn('项目设置', 'edit-project', 'edit')}${btn('阅读', 'reader', 'eye', 'btn-main')}${btn('导出', 'export', 'download')}</div></div>
     <div class="panel"><div class="tabs"><button class="tab ${state.tab === 'chapters' ? 'active' : ''}" data-action="tab-chapters">章节管理</button><button class="tab ${state.tab === 'logs' ? 'active' : ''}" data-action="tab-logs">处理记录</button></div>
     ${state.tab === 'chapters' ? `<div class="toolbar"><input class="form-control search" id="chapterSearch" placeholder="搜索章节标题" value="${esc(state.search)}"><div class="actions">
@@ -205,8 +257,8 @@ function renderProject() {
       (state.logs.length ? state.logs.map(l => `<div class="log-row"><span class="log-action">${esc(l.action)}</span><div class="row-title">${esc(l.detail)}</div><span class="subtle">${esc(l.created_at)} UTC</span></div>`).join('') : '<div class="panel-empty">暂无处理记录</div>') }</div>`;
   if (state.tab === 'chapters') syncSelection();
 }
-function projectForm(edit = false) {
-  const p = edit ? state.project : {};
+function projectForm(edit = false, target = null) {
+  const p = edit ? (target || state.project) : {};
   let savedId = edit ? p.id : null;
   const content = input('title', '项目名称', p.title, 'required maxlength="200"') + input('author', '作者', p.author, 'maxlength="100"') + area('description', '简介', p.description, 'maxlength="5000"') +
     `<div class="field"><label class="form-label" for="coverFile">书本封面</label><input class="form-control" id="coverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"><p class="subtle">JPG、PNG、WebP、GIF，最大 5 MB</p>
@@ -214,7 +266,7 @@ function projectForm(edit = false) {
     ${p.has_cover ? '<label class="form-check"><input class="form-check-input" name="removeCover" type="checkbox"> 移除现有封面</label>' : ''}</div>` +
     input('coverUrl', '网络图片直链（可选）', p.cover_url || '', 'type="url" placeholder="https://example.com/cover.jpg"') +
     '<p class="subtle" style="margin-bottom:12px">浏览器直接加载图片，仅保存网址。选择本地文件时优先使用本地文件。</p>';
-  modal(edit ? '项目设置' : '新建小说项目', content + (edit ? `<div class="actions">${btn('删除项目', 'delete-project', 'trash', 'btn-plain')}</div>` : ''), '保存', async form => {
+  modal(edit ? '项目设置' : '新建小说项目', content + (edit ? `<div class="actions">${btn('删除项目', 'delete-project', 'trash', 'btn-plain', `data-id="${p.id}"`)}</div>` : ''), '保存', async form => {
     const cover = await readCoverFile($('#coverFile').files[0]);
     const coverUrl = String(form.get('coverUrl') || '').trim();
     const data = { title: form.get('title'), author: form.get('author'), description: form.get('description') };
@@ -224,9 +276,56 @@ function projectForm(edit = false) {
     else if (form.has('removeCover')) result = await api('/projects/' + savedId + '/cover', 'DELETE');
     else if (coverUrl && coverUrl !== (p.cover_url || '')) result = await api('/projects/' + savedId + '/cover-url', 'PUT', { url: coverUrl });
     else if (!coverUrl && p.cover_url) result = await api('/projects/' + savedId + '/cover', 'DELETE');
-    dialog.close(); if (edit) { state.project = result; await reloadProject(); } else await openProject(result.id);
+    dialog.close();
+    if (edit) {
+      if (state.view === 'project' && state.project?.id === savedId) { state.project = await api('/projects/' + savedId); await reloadProject(); }
+      else { await refreshProjects(); if (state.view === 'manage') renderManage(); else if (state.view === 'home') renderHome(); }
+    } else await openProject(result.id);
     toast('项目已保存');
   });
+}
+async function openManage() {
+  selected.clear(); projectSelected.clear();
+  state.view = 'manage'; state.project = null; state.reading = null;
+  await refreshProjects(); renderManage(); $('#sidebar').classList.remove('open');
+}
+function renderManage() {
+  $('#crumb').textContent = '项目管理';
+  const projects = state.projects;
+  const all = projects.length > 0 && projects.every(p => projectSelected.has(p.id));
+  const disabled = projectSelected.size ? '' : 'disabled';
+  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Project manager</div><h2>项目管理</h2><p class="subtle">编辑项目信息，或勾选多个项目批量删除。</p></div>${btn('新建项目', 'new-project', 'plus', 'btn-main')}</div>
+    <div class="panel"><div class="bulk-bar">
+      <label class="select-all"><input class="form-check-input" type="checkbox" id="projectSelectAll" ${all ? 'checked' : ''} ${projects.length ? '' : 'disabled'}> 全选</label>
+      <span class="subtle" id="projectSelectedCount" aria-live="polite">已选 ${projectSelected.size} 项</span>
+      <div class="actions">${btn('清空选择', 'project-clear', '', 'mini', disabled)}${btn('删除选中', 'projects-delete', 'trash', 'mini', disabled)}</div></div>
+      ${projects.length ? projects.map(p => `<div class="manage-row" data-project-row="${p.id}">
+        <input class="form-check-input" type="checkbox" data-project-check="${p.id}" aria-label="选择 ${esc(p.title)}" ${projectSelected.has(p.id) ? 'checked' : ''}>
+        ${coverVisual(p)}
+        <div class="row-title"><strong>${esc(p.title)}</strong>
+          <span class="subtle">${esc(p.author || '未填写作者')} · ${p.chapter_count} 章 · ${p.word_count.toLocaleString('zh-CN')} 字符</span>
+          <span class="subtle">最近内容变化：${fmtTime(p.content_updated_at)} · 阅读进度：${progressText(p)}</span></div>
+        <div class="row-actions">${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div>
+      </div>`).join('') : '<div class="panel-empty">暂无项目</div>'}</div>`;
+}
+function syncProjectSelection() {
+  if (state.view !== 'manage') return;
+  const projects = state.projects, count = projects.filter(p => projectSelected.has(p.id)).length;
+  $('#projectSelectedCount').textContent = `已选 ${count} 项`;
+  $('#projectSelectAll').checked = projects.length > 0 && count === projects.length;
+  $('#projectSelectAll').indeterminate = count > 0 && count < projects.length;
+  document.querySelectorAll('#main [data-action="project-clear"], #main [data-action="projects-delete"]').forEach(el => { el.disabled = count === 0; });
+  document.querySelectorAll('[data-project-check]').forEach(el => { el.checked = projectSelected.has(Number(el.dataset.projectCheck)); });
+}
+function openChangelog() {
+  selected.clear(); projectSelected.clear();
+  state.view = 'changelog'; state.project = null; state.reading = null;
+  $('#crumb').textContent = '版本更新';
+  renderSidebar();
+  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Changelog</div><h2>版本更新</h2><p class="subtle">记录墨栈每个版本的更新内容。</p></div></div>
+    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${v.date}</span><strong>${esc(v.title)}</strong></div>
+      <ul class="version-items">${v.items.map(item => `<li>${esc(item)}</li>`).join('')}</ul></article>`).join('')}</div>`;
+  $('#sidebar').classList.remove('open');
 }
 function chapterForm(id) {
   const c = state.chapters.find(x => x.id === id) || {};
@@ -472,6 +571,12 @@ async function closeReader() {
   if (overlay) overlay.remove();
   document.body.style.overflow = '';
   reader = null;
+  if (state.view === 'project' && state.project) {
+    const projectId = state.project.id;
+    api('/projects/' + projectId + '/reading').then(reading => {
+      if (state.view === 'project' && state.project?.id === projectId) { state.reading = reading; renderProject(); }
+    }).catch(() => {});
+  }
 }
 let currentImportFiles = [], currentImportPages = [];
 function importForm() {
@@ -512,8 +617,8 @@ function webForm() {
     <div class="field"><label class="form-label">③ 导入待处理的网页</label><div id="inboxList">${inboxRows()}</div>
       <div class="actions" style="margin-top:8px">${btn('刷新列表', 'inbox-refresh', '', 'mini')}</div></div>
     <details class="field"><summary class="subtle">直接由服务端抓取（仅适用于无需验证的站点）</summary>
-      ${input('url', '网页地址', '', 'type="url" placeholder="https://"')}
-      <label class="form-check"><input class="form-check-input" name="authorized" type="checkbox"> <span class="form-check-label">我已获准使用此网页内容</span></label>
+      ${input('url', '网页地址', '', 'type="url" required placeholder="https://"')}
+      <label class="form-check"><input class="form-check-input" name="authorized" type="checkbox"> <span class="form-check-label">我已获准使用此网页内容<em class="req" title="必填">*</em></span></label>
       <div class="actions" style="margin-top:8px">${btn('抓取并导入', 'web-direct-import', '', 'btn-soft')}</div></details>`, '', null, true);
   refreshInbox().catch(() => {});
 }
@@ -589,12 +694,30 @@ async function exportSelected() {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000); toast('已开始导出选中章节');
 }
-function confirmDelete(kind, id) {
-  const project = kind === 'project';
-  const title = project ? state.project.title : state.chapters.find(c => c.id === id)?.title;
-  modal('确认删除', `<p>确定删除“${esc(title)}”吗？${project ? '项目的全部章节和记录也会删除。' : ''}此操作无法撤销。</p>`, '删除', async () => {
-    await api(project ? '/projects/' + state.project.id : chapterPath(id), 'DELETE');
-    dialog.close(); if (project) await goHome(); else await reloadProject(); toast('已删除');
+function confirmDelete(id) {
+  const title = state.chapters.find(c => c.id === id)?.title;
+  modal('确认删除', `<p>确定删除“${esc(title)}”吗？此操作无法撤销。</p>`, '删除', async () => {
+    await api(chapterPath(id), 'DELETE');
+    dialog.close(); await reloadProject(); toast('已删除');
+  });
+}
+function confirmDeleteProjects(ids) {
+  if (!ids.length) return;
+  const titles = ids.map(id => state.projects.find(p => p.id === id)?.title || state.project?.title).filter(Boolean);
+  const intro = ids.length > 1 ? `选中的 ${ids.length} 个项目` : `“${esc(titles[0] || '')}”`;
+  modal('删除项目', `<p>确定永久删除${intro}吗？项目的全部章节和记录也会删除，此操作无法撤销。</p>${ids.length > 1 ? `<p class="subtle" style="margin-top:8px">${esc(titles.join('、'))}</p>` : ''}`, '确认删除', async () => {
+    if (ids.length === 1) await api('/projects/' + ids[0], 'DELETE');
+    else await api('/projects/bulk-delete', 'POST', { ids });
+    ids.forEach(id => projectSelected.delete(id));
+    dialog.close();
+    if (state.project && ids.includes(state.project.id)) { await goHome(); }
+    else {
+      await refreshProjects();
+      if (state.view === 'manage') renderManage();
+      else if (state.view === 'home') renderHome();
+      else if (state.view === 'project') renderProject();
+    }
+    toast(`已删除 ${ids.length} 个项目`);
   });
 }
 async function saveOrder(ids) {
@@ -679,6 +802,13 @@ document.addEventListener('change', event => {
   if (el.id === 'selectAll') {
     visibleChapters().forEach(c => el.checked ? selected.add(c.id) : selected.delete(c.id));
     syncSelection();
+  } else if (el.id === 'projectSelectAll') {
+    state.projects.forEach(p => el.checked ? projectSelected.add(p.id) : projectSelected.delete(p.id));
+    syncProjectSelection();
+  } else if (el.dataset.projectCheck !== undefined) {
+    const projectId = Number(el.dataset.projectCheck);
+    if (el.checked) projectSelected.add(projectId); else projectSelected.delete(projectId);
+    syncProjectSelection();
   } else if (el.id === 'readerAuto') {
     setAutoRead(el.checked);
   } else if (el.dataset.chapterCheck !== undefined) {
@@ -705,6 +835,12 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'menu': $('#sidebar').classList.toggle('open'); break;
       case 'home': await goHome(); break;
+      case 'manage': await openManage(); break;
+      case 'changelog': openChangelog(); break;
+      case 'project-clear': projectSelected.clear(); syncProjectSelection(); break;
+      case 'projects-delete': confirmDeleteProjects([...projectSelected]); break;
+      case 'edit-project-manage': projectForm(true, state.projects.find(p => p.id === id)); break;
+      case 'delete-project-manage': confirmDeleteProjects([id]); break;
       case 'open-project': await openProject(id); break;
       case 'new-project': projectForm(); break;
       case 'edit-project': projectForm(true); break;
@@ -752,8 +888,8 @@ document.addEventListener('click', async event => {
       case 'clean-selected': cleanForm(true); break;
       case 'delete-selected': deleteSelected(); break;
       case 'export-selected': await exportSelected(); break;
-      case 'delete-project': confirmDelete('project'); break;
-      case 'delete-chapter': confirmDelete('chapter', id); break;
+      case 'delete-project': confirmDeleteProjects([id || state.project?.id].filter(Boolean)); break;
+      case 'delete-chapter': confirmDelete(id); break;
       case 'export': exportForm(); break;
       case 'export-txt':
       case 'export-epub': {

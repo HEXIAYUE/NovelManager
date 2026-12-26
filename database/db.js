@@ -45,16 +45,23 @@ function openDatabase(filename = path.join(__dirname, '..', 'data', 'novels', 'l
   if (!projectColumns.has('cover_mime')) db.exec('ALTER TABLE projects ADD COLUMN cover_mime TEXT');
   if (!projectColumns.has('cover_version')) db.exec('ALTER TABLE projects ADD COLUMN cover_version INTEGER NOT NULL DEFAULT 0');
   if (!projectColumns.has('cover_url')) db.exec('ALTER TABLE projects ADD COLUMN cover_url TEXT');
+  if (!projectColumns.has('content_updated_at')) {
+    db.exec('ALTER TABLE projects ADD COLUMN content_updated_at TEXT');
+    db.exec('UPDATE projects SET content_updated_at = COALESCE((SELECT MAX(updated_at) FROM chapters WHERE project_id = projects.id), created_at)');
+  }
   return db;
 }
 
 function createStore(db) {
-  const project = id => db.prepare(`SELECT id, title, author, description, created_at, updated_at,
+  const project = id => db.prepare(`SELECT id, title, author, description, created_at, updated_at, content_updated_at,
     (cover_mime IS NOT NULL OR cover_url IS NOT NULL) AS has_cover, cover_version, cover_url FROM projects WHERE id = ?`).get(id);
   const chapters = id => db.prepare('SELECT * FROM chapters WHERE project_id = ? ORDER BY position, id').all(id);
   const chapter = (projectId, id) => db.prepare('SELECT * FROM chapters WHERE project_id = ? AND id = ?').get(projectId, id);
   function touch(id) {
     db.prepare('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(id);
+  }
+  function touchContent(id) {
+    db.prepare('UPDATE projects SET content_updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(id);
   }
   function log(id, action, detail) {
     db.prepare('INSERT INTO logs (project_id, action, detail) VALUES (?, ?, ?)').run(id, action, detail);
@@ -70,11 +77,12 @@ function createStore(db) {
       let position = db.prepare('SELECT COALESCE(MAX(position), 0) AS n FROM chapters WHERE project_id = ?').get(id).n;
       const insert = db.prepare('INSERT INTO chapters (project_id, title, content, position, source) VALUES (?, ?, ?, ?, ?)');
       const ids = items.map(item => Number(insert.run(id, item.title, item.content, ++position, item.source || '').lastInsertRowid));
+      touchContent(id);
       log(id, action, `新增 ${ids.length} 章`);
       return ids;
     });
   }
-  return { db, project, chapters, chapter, touch, log, transaction, addChapters };
+  return { db, project, chapters, chapter, touch, touchContent, log, transaction, addChapters };
 }
 
 module.exports = { openDatabase, createStore };

@@ -78,6 +78,7 @@ module.exports = function chapterRoutes(store) {
     store.transaction(() => {
       const update = db.prepare('UPDATE chapters SET position = ? WHERE project_id = ? AND id = ?');
       ids.forEach((id, i) => update.run(i + 1, req.params.projectId, id));
+      store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '调整顺序', `共 ${ids.length} 章`);
     });
     res.json({ ok: true });
@@ -87,6 +88,7 @@ module.exports = function chapterRoutes(store) {
     store.transaction(() => {
       const remove = db.prepare('DELETE FROM chapters WHERE project_id = ? AND id = ?');
       items.forEach(c => remove.run(req.params.projectId, c.id));
+      store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '批量删除', `删除 ${items.length} 章`);
     });
     res.json({ count: items.length });
@@ -102,6 +104,7 @@ module.exports = function chapterRoutes(store) {
         const content = cleanText(chapter.content, { adLines, deduplicate: options.deduplicate === true, blankLines: options.blankLines !== false });
         if (content !== chapter.content) { update.run(content, chapter.id); changed++; }
       }
+      if (changed) store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '文本清理', `修改 ${changed} 章`);
     });
     res.json({ changed });
@@ -112,6 +115,7 @@ module.exports = function chapterRoutes(store) {
     const content = field(req.body.content, '正文', 5000000);
     store.transaction(() => {
       db.prepare('UPDATE chapters SET title = ?, content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(title, content, req.params.id);
+      store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '编辑章节', title);
     });
     res.json(store.chapter(req.params.projectId, req.params.id));
@@ -120,6 +124,7 @@ module.exports = function chapterRoutes(store) {
     const chapter = requireChapter(store, req.params.projectId, req.params.id);
     store.transaction(() => {
       db.prepare('DELETE FROM chapters WHERE id = ?').run(req.params.id);
+      store.touchContent(req.params.projectId);
       store.log(req.params.projectId, '删除章节', chapter.title);
     });
     res.sendStatus(204);

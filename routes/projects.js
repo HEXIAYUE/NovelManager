@@ -13,10 +13,15 @@ module.exports = function projectRoutes(store) {
   const router = express.Router();
   const { db } = store;
   router.get('/', (_req, res) => {
-    res.json(db.prepare(`SELECT p.id, p.title, p.author, p.description, p.created_at, p.updated_at,
+    res.json(db.prepare(`SELECT p.id, p.title, p.author, p.description, p.created_at, p.updated_at, p.content_updated_at,
       (p.cover_mime IS NOT NULL OR p.cover_url IS NOT NULL) AS has_cover, p.cover_version, p.cover_url, COUNT(c.id) AS chapter_count,
-      COALESCE(SUM(length(c.content)), 0) AS word_count
+      COALESCE(SUM(length(c.content)), 0) AS word_count,
+      rp.chapter_id AS read_chapter_id, rp.position AS read_position, rp.updated_at AS read_updated_at,
+      rc.title AS read_chapter_title,
+      (SELECT COUNT(*) FROM chapters c2 WHERE c2.project_id = p.id AND (c2.position < rc.position OR (c2.position = rc.position AND c2.id <= rc.id))) AS read_chapter_index
       FROM projects p LEFT JOIN chapters c ON c.project_id = p.id
+      LEFT JOIN reading_progress rp ON rp.project_id = p.id
+      LEFT JOIN chapters rc ON rc.id = rp.chapter_id AND rc.project_id = p.id
       GROUP BY p.id ORDER BY p.updated_at DESC, p.id DESC`).all());
   });
   router.post('/', (req, res) => {
@@ -24,11 +29,24 @@ module.exports = function projectRoutes(store) {
     const author = field(req.body.author, '作者', 100).trim();
     const description = field(req.body.description, '简介', 5000);
     const id = store.transaction(() => {
-      const id = Number(db.prepare('INSERT INTO projects (title, author, description) VALUES (?, ?, ?)').run(title, author, description).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO projects (title, author, description, content_updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)').run(title, author, description).lastInsertRowid);
       store.log(id, '创建项目', title);
       return id;
     });
     res.status(201).json(store.project(id));
+  });
+  router.post('/bulk-delete', (req, res) => {
+    const ids = req.body.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => !Number.isSafeInteger(id)) || new Set(ids).size !== ids.length) {
+      throw new HttpError(400, '请选择有效项目');
+    }
+    const found = db.prepare(`SELECT id FROM projects WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+    if (found.length !== ids.length) throw new HttpError(404, '部分项目不存在，请刷新后重试');
+    store.transaction(() => {
+      const remove = db.prepare('DELETE FROM projects WHERE id = ?');
+      ids.forEach(id => remove.run(id));
+    });
+    res.json({ count: ids.length });
   });
   router.get('/:id', (req, res) => res.json(requireProject(store, req.params.id)));
   router.get('/:id/reading', (req, res) => {

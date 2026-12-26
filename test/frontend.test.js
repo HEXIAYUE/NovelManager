@@ -61,5 +61,16 @@ test('工作台渲染与章节表单调用正确接口', async () => {
     vm.runInContext(form, context);
     assert.ok(element('#dialogBody').innerHTML.includes('modalForm'));
   }
+  vm.runInContext('projectForm()', context);
+  assert.match(element('#dialogBody').innerHTML, /class="req"/);
+  assert.match(element('#dialogBody').innerHTML, /required-note/);
+  vm.runInContext('openChangelog()', context);
+  assert.match(element('#main').innerHTML, /版本更新/);
+  assert.match(element('#main').innerHTML, /V1\.1\.0/);
+  assert.match(element('#main').innerHTML, /V1\.0\.0/);
+  await vm.runInContext('openManage()', context);
+  assert.match(element('#main').innerHTML, /项目管理/);
+  assert.match(element('#main').innerHTML, /data-project-check="1"/);
+  assert.match(element('#main').innerHTML, /最近内容变化/);
   assert.ok(events.click && events.submit);
 });

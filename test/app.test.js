@@ -251,6 +251,44 @@ test('总阅读记录章节与位置', async t => {
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reading_progress').get().n, 0);
 });
 
+test('项目管理：内容变化时间、阅读进度与批量删除', async t => {
+  const db = openDatabase(':memory:');
+  const server = createServer(createApp({ database: db }));
+  const base = await listen(server);
+  t.after(async () => { await close(server); db.close(); });
+  const request = (url, method = 'GET', body) => fetch(base + '/api' + url, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined
+  });
+  const a = await (await request('/projects', 'POST', { title: '项目甲' })).json();
+  const b = await (await request('/projects', 'POST', { title: '项目乙' })).json();
+  const c = await (await request('/projects', 'POST', { title: '项目丙' })).json();
+  assert.ok(a.content_updated_at);
+  await request('/projects/' + a.id + '/chapters/import', 'POST', { text: '第一章\n甲\n第二章\n乙\n第三章\n丙' });
+  const chapters = await (await request('/projects/' + a.id + '/chapters')).json();
+  await request('/projects/' + a.id + '/reading', 'PUT', { chapterId: chapters[1].id, position: 0.5 });
+  let list = await (await request('/projects')).json();
+  const item = list.find(p => p.id === a.id);
+  assert.equal(item.chapter_count, 3);
+  assert.equal(item.read_chapter_id, chapters[1].id);
+  assert.equal(item.read_chapter_title, '第二章');
+  assert.equal(item.read_chapter_index, 2);
+  assert.equal(item.read_position, 0.5);
+  assert.ok(item.content_updated_at);
+  const untouched = list.find(p => p.id === b.id);
+  assert.equal(untouched.read_chapter_id, null);
+  assert.equal(untouched.content_updated_at, untouched.created_at);
+  assert.ok((await (await request('/projects/' + a.id)).json()).content_updated_at);
+  assert.equal((await request('/projects/bulk-delete', 'POST', { ids: [] })).status, 400);
+  assert.equal((await request('/projects/bulk-delete', 'POST', { ids: [a.id, 99999] })).status, 404);
+  const removed = await request('/projects/bulk-delete', 'POST', { ids: [a.id, b.id] });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await removed.json(), { count: 2 });
+  list = await (await request('/projects')).json();
+  assert.deepEqual(list.map(p => p.id), [c.id]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM chapters').get().n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM reading_progress').get().n, 0);
+});
+
 test('批量管理仅作用于选中章节', async t => {
   const db = openDatabase(':memory:');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-bulk-test-'));
