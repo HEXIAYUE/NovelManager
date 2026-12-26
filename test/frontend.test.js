@@ -1,0 +1,65 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+test('工作台渲染与章节表单调用正确接口', async () => {
+  const elements = new Map(), events = {};
+  function element(selector) {
+    if (!elements.has(selector)) elements.set(selector, {
+      innerHTML: '', textContent: '', dataset: {}, open: false,
+      classList: { toggle() {}, add() {}, remove() {} },
+      showModal() { this.open = true; }, close() { this.open = false; }
+    });
+    return elements.get(selector);
+  }
+  const calls = [];
+  const project = { id: 1, title: '测试小说', author: '', description: '' };
+  const document = {
+    querySelector: element, querySelectorAll: () => [],
+    addEventListener: (name, fn) => { events[name] = fn; }
+  };
+  const context = vm.createContext({
+    document, setTimeout: () => 0, clearTimeout() {},
+    FormData: class { constructor(data) { this.data = data; } [Symbol.iterator]() { return Object.entries(this.data)[Symbol.iterator](); } },
+    fetch: async (url, options) => {
+      calls.push({ url, ...options });
+      let result = [];
+      if (url === '/api/projects/1') result = project;
+      if (url === '/api/projects') result = [{ ...project, chapter_count: 0, word_count: 0 }];
+      if (options.method === 'POST') result = { id: 2 };
+      return { ok: true, status: 200, json: async () => result };
+    }
+  });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  vm.runInContext(source, context);
+  await vm.runInContext('goHome()', context);
+  assert.match(element('#main').innerHTML, /小说整理工作台/);
+  await vm.runInContext('openProject(1)', context);
+  assert.match(element('#main').innerHTML, /章节管理/);
+  assert.match(element('#main').innerHTML, /data-action="reader"/);
+  vm.runInContext("state.chapters = [{id: 1, title: '第一章', content: ''}, {id: 2, title: '第二章', content: ''}]; state.search = '第一';", context);
+  const rowHtml = vm.runInContext('chapterRows()', context);
+  assert.match(rowHtml, /data-chapter-row="1"/);
+  assert.match(rowHtml, /data-drag-handle/);
+  assert.match(rowHtml, /data-chapter-number="1"[^>]*value="1"|value="1"[^>]*data-chapter-number="1"/);
+  assert.doesNotMatch(rowHtml, /data-action="move-up"/);
+  events.change({ target: { id: 'selectAll', checked: true, dataset: {} } });
+  assert.equal(vm.runInContext('selected.size', context), 1);
+  assert.equal(vm.runInContext('selected.has(1) && !selected.has(2)', context), true);
+  vm.runInContext('chapterForm()', context);
+  assert.equal(element('#dialog').open, true);
+  vm.runInContext("toast('图片下载失败')", context);
+  assert.equal(element('#dialogError').textContent, '图片下载失败');
+  assert.equal(element('#dialogError').hidden, false);
+  await vm.runInContext("submitHandler(new FormData({title:'第一章', content:'正文'}))", context);
+  const post = calls.find(c => c.method === 'POST');
+  assert.equal(post.url, '/api/projects/1/chapters');
+  assert.deepEqual(JSON.parse(post.body), { title: '第一章', content: '正文' });
+  for (const form of ['importForm()', 'webForm()', 'cleanForm()']) {
+    vm.runInContext(form, context);
+    assert.ok(element('#dialogBody').innerHTML.includes('modalForm'));
+  }
+  assert.ok(events.click && events.submit);
+});

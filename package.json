@@ -1,0 +1,27 @@
+{
+  "name": "novelmanager",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --experimental-sqlite server.js",
+    "dev": "nodemon --exec \"node --experimental-sqlite\" server.js",
+    "test": "node --experimental-sqlite --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "engines": {
+    "node": ">=22.10.0"
+  },
+  "dependencies": {
+    "axios": "^1.23.0",
+    "bootstrap": "^5.3.9",
+    "cheerio": "^1.2.0",
+    "express": "^5.3.0",
+    "jszip": "^3.10.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
