@@ -16,17 +16,19 @@
       </a>
       <div class="side-label">工作空间</div>
       <button class="side-link active" id="homeLink" data-action="home"><span data-icon="grid"></span>小说书库</button>
-      <button class="side-link" id="manageLink" data-action="manage"><span data-icon="folder"></span>项目管理</button>
-      <button class="side-link" id="changelogLink" data-action="changelog"><span data-icon="clock"></span>版本更新</button>
       <div class="side-heading"><span class="side-label">项目列表</span><button class="side-add" data-action="new-project" aria-label="新建项目" title="新建项目">+</button></div>
       <div id="sideProjects" class="side-projects"></div>
-      <div class="side-footer"><span class="status-dot"></span><span>本地工作空间</span><span class="version" id="versionLabel">V1.1.0</span></div>
+      <div class="side-footer"><span class="status-dot"></span><span>本地工作空间</span><span class="version" data-version-label>V1.2.0</span></div>
     </aside>
     <div class="workspace">
       <header class="topbar">
         <button class="mobile-menu" data-action="menu" aria-label="展开侧栏">☰</button>
         <div class="breadcrumb-line"><span data-icon="layers"></span><span id="crumb">小说书库</span></div>
-        <span class="local-badge"><span class="status-dot"></span> 本地运行</span>
+        <div class="topbar-actions">
+          <span class="local-badge"><span class="status-dot"></span> 本地运行</span>
+          <button class="topbar-btn" id="themeBtn" data-action="theme-settings" aria-label="外观设置" title="外观设置"><span data-icon="palette"></span><span class="topbar-btn-label">外观</span></button>
+          <button class="topbar-btn" id="changelogLink" data-action="changelog" aria-label="版本更新" title="版本更新"><span data-icon="clock"></span><span class="topbar-btn-label">版本更新</span><span class="version" data-version-label>V1.2.0</span></button>
+        </div>
       </header>
       <main id="main" class="main-content"></main>
     </div>

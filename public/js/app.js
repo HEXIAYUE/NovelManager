@@ -14,38 +14,60 @@ const paths = {
   link: '<path d="m9 15 6-6M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M16 8l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0" transform="translate(1 0) scale(.9 1)"/>',
   trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>'
+  grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>',
+  palette: '<path d="M12 3a9 9 0 0 0 0 18c1.4 0 2.2-.9 2.2-2 0-.9-.6-1.4-.6-2.2 0-1 .8-1.8 2-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><circle cx="8" cy="11" r="1.1"/><circle cx="12" cy="8" r="1.1"/><circle cx="16" cy="11" r="1.1"/>'
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const $ = selector => document.querySelector(selector);
-const state = { view: 'home', projects: [], project: null, chapters: [], logs: [], inbox: [], reading: null, tab: 'chapters', search: '' };
+const state = { view: 'home', manage: false, projects: [], project: null, chapters: [], logs: [], inbox: [], reading: null, tab: 'chapters', search: '' };
 const selected = new Set();
 const projectSelected = new Set();
+const VERSION_SECTIONS = [['added', '新增'], ['improved', '优化'], ['fixed', '修复']];
 const VERSIONS = [
   {
+    version: '1.2.0', date: '2026-12-27', title: '主题外观与书库整合',
+    added: [
+      '新增外观设置：6 种主题色（松绿、靛蓝、暮紫、暖橙、玫瑰、湖蓝），以及浅色、深色、跟随系统三种显示模式',
+      '版本更新入口移至右上角，更新说明按“新增 / 优化 / 修复”分类展示'
+    ],
+    improved: [
+      '项目管理并入小说书库：在书库页点“批量管理”即可编辑项目信息、单个删除或勾选多个批量删除',
+      '阅读界面、弹窗、侧栏、表单等全部跟随主题色与深色模式配色'
+    ],
+    fixed: []
+  },
+  {
     version: '1.1.1', date: '2026-12-27', title: 'EPUB 封面修复',
-    items: [
-      '修复 EPUB 导出后阅读软件不显示封面的问题：被站点拦截的网络封面改用书签抓取或本地封面上传，EPUB 同时写入 meta cover 与 guide 封面引用',
+    added: [
+      '网页导入书签支持抓取封面：在封面图片页点书签可把图片发送到墨栈并「设为封面」，带封面的页面导入时自动写入封面'
+    ],
+    improved: [
       '网络封面直链在服务器可下载时自动缓存为本地封面；下载时伪装浏览器请求头并按文件头识别图片类型',
-      '网页导入书签支持抓取封面：在封面图片页点书签可把图片发送到墨栈并「设为封面」，带封面的详情页/章节页导入时自动写入封面',
       '上传 WebP 封面时自动转为 JPEG（阅读的 EPUB 解析只认 JPG/PNG/GIF）',
       '导出弹窗在没有本地封面时给出提示'
+    ],
+    fixed: [
+      '修复 EPUB 导出后阅读软件不显示封面的问题：EPUB 同时写入 meta cover 与 guide 封面引用'
     ]
   },
   {
     version: '1.1.0', date: '2026-12-27', title: '项目管理与体验增强',
-    items: [
+    added: [
       '新增“版本更新”页面，集中展示每个版本的更新内容',
-      '新增“项目管理”页面：查看全部项目，编辑项目信息，支持单个删除与多选批量删除',
-      '小说书库卡片与项目页新增“最近内容变化时间”和“阅读进度”展示',
-      '弹窗必填项标注：必填字段带红色 * 提示，底部注明“带 * 的为必填项”，填写前即可识别',
+      '新增项目管理：查看全部项目，编辑项目信息，支持单个删除与多选批量删除',
+      '小说书库卡片与项目页新增“最近内容变化时间”和“阅读进度”展示'
+    ],
+    improved: [
+      '弹窗必填项标注：必填字段带红色 * 提示，底部注明“带 * 的为必填项”，填写前即可识别'
+    ],
+    fixed: [
       '修复自动阅读低速抖动问题，支持按住空格暂停、松开继续，阅读位置记录更精确'
     ]
   },
   {
     version: '1.0.0', date: '2026-12-27', title: '首个版本',
-    items: [
+    added: [
       '小说书库：新建、编辑、删除小说项目，支持上传本地封面（5 MB 以内）或填写网络封面直链',
       '本地导入：选择 HTML/TXT 文件或粘贴文本，多文件按文件名排序并合并跨页章节，自动识别格式与编码',
       '网页导入：书签取页发送到待导入收件箱，或对无验证站点直接由服务端抓取',
@@ -54,9 +76,36 @@ const VERSIONS = [
       '连续阅读：虚拟列表只渲染可视区域，左侧目录跳转高亮，右侧设置自动阅读开关与速度，自动记录当前章节和章内位置',
       '导出：TXT（开头带前言简介）与 EPUB（写入封面、书名、作者、简介元数据），支持导出选中章节',
       '处理记录日志、SQLite 本地存储与自动化测试'
-    ]
+    ],
+    improved: [],
+    fixed: []
   }
 ];
+const ACCENTS = {
+  green: { name: '松绿' }, blue: { name: '靛蓝' }, purple: { name: '暮紫' },
+  orange: { name: '暖橙' }, rose: { name: '玫瑰' }, cyan: { name: '湖蓝' }
+};
+function themeSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('novel-theme') || '{}');
+    return { accent: ACCENTS[saved.accent] ? saved.accent : 'green', mode: ['light', 'dark', 'system'].includes(saved.mode) ? saved.mode : 'light' };
+  } catch { return { accent: 'green', mode: 'light' }; }
+}
+function applyTheme(settings) {
+  const body = typeof document !== 'undefined' ? document.body : null;
+  if (!body) return;
+  const dark = settings.mode === 'dark' || (settings.mode === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  body.dataset.accent = settings.accent;
+  body.dataset.mode = dark ? 'dark' : 'light';
+}
+function saveTheme(settings) {
+  try { localStorage.setItem('novel-theme', JSON.stringify(settings)); } catch {}
+  applyTheme(settings);
+}
+applyTheme(themeSettings());
+if (typeof window !== 'undefined' && window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (themeSettings().mode === 'system') applyTheme(themeSettings()); });
+}
 const dialog = $('#dialog');
 let submitHandler, toastTimer;
 document.addEventListener('error', event => {
@@ -64,7 +113,7 @@ document.addEventListener('error', event => {
 }, true);
 
 document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
-if ($('#versionLabel')) $('#versionLabel').textContent = 'V' + VERSIONS[0].version;
+document.querySelectorAll('[data-version-label]').forEach(el => { el.textContent = 'V' + VERSIONS[0].version; });
 function fmtTime(value) {
   if (!value) return '暂无';
   const date = new Date(String(value).replace(' ', 'T') + 'Z');
@@ -144,7 +193,6 @@ document.addEventListener('submit', async event => {
 async function refreshProjects() { state.projects = await api('/projects'); renderSidebar(); }
 function renderSidebar() {
   $('#homeLink').classList.toggle('active', state.view === 'home' && !state.project);
-  $('#manageLink')?.classList.toggle('active', state.view === 'manage');
   $('#changelogLink')?.classList.toggle('active', state.view === 'changelog');
   $('#sideProjects').innerHTML = state.projects.length ? state.projects.map(p =>
     `<button class="side-project ${state.project?.id === p.id ? 'active' : ''}" data-action="open-project" data-id="${p.id}">${icon('book')}<span>${esc(p.title)}</span></button>`).join('') : '<div class="side-empty">暂无项目</div>';
@@ -212,25 +260,45 @@ document.addEventListener('change', event => {
   const image = document.createElement('img'); image.src = coverPreviewUrl; image.alt = '封面预览';
   preview.replaceChildren(image);
 });
+function projectCard(p) {
+  const info = `<div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近一次内容变化">${icon('clock')}最近变化 ${fmtTime(p.content_updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div>`;
+  if (!state.manage) {
+    return `<button class="project-card" data-action="open-project" data-id="${p.id}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div>${info}</button>`;
+  }
+  return `<div class="project-card manage ${projectSelected.has(p.id) ? 'selected' : ''}" data-project-row="${p.id}">
+    <label class="manage-check"><input class="form-check-input" type="checkbox" data-project-check="${p.id}" aria-label="选择 ${esc(p.title)}" ${projectSelected.has(p.id) ? 'checked' : ''}></label>
+    <div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div>${info}
+    <div class="row-actions card-actions">${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div></div>`;
+}
+function manageBar() {
+  const projects = state.projects, count = projectSelected.size;
+  const all = projects.length > 0 && projects.every(p => projectSelected.has(p.id));
+  const disabled = count ? '' : 'disabled';
+  return `<div class="panel manage-panel"><div class="bulk-bar">
+    <label class="select-all"><input class="form-check-input" type="checkbox" id="projectSelectAll" ${all ? 'checked' : ''} ${projects.length ? '' : 'disabled'}> 全选</label>
+    <span class="subtle" id="projectSelectedCount" aria-live="polite">已选 ${count} 项</span>
+    <div class="actions">${btn('清空选择', 'project-clear', '', 'mini', disabled)}${btn('删除选中', 'projects-delete', 'trash', 'mini', disabled)}</div></div></div>`;
+}
 function renderHome() {
   $('#crumb').textContent = '小说书库';
   const count = state.projects.reduce((sum, p) => sum + p.chapter_count, 0);
   const words = state.projects.reduce((sum, p) => sum + p.word_count, 0);
+  const headActions = (state.projects.length ? btn(state.manage ? '完成管理' : '批量管理', 'toggle-manage', state.manage ? '' : 'edit', 'btn-soft') : '') + btn('新建项目', 'new-project', 'plus', 'btn-main');
   $('#main').innerHTML = `<section class="hero">${art}<div class="hero-copy"><div class="eyebrow">Novel workspace</div><h1>小说整理工作台</h1><p>可通过爬虫获取在线小说，或导入本地小说，集中管理小说项目，整理章节与文本，轻松导出完整作品。</p></div></section>
     <div class="stats">${stat('小说项目', state.projects.length, 'book')}${stat('章节总数', count, 'file')}${stat('正文字符', words.toLocaleString('zh-CN'), 'layers')}</div>
-    <div class="section-head"><div><h2>我的小说</h2><p class="subtle">选择项目继续整理</p></div>${btn('新建项目', 'new-project', 'plus', 'btn-main')}</div>
-    ${state.projects.length ? `<div class="project-grid">${state.projects.map(p => `<button class="project-card" data-action="open-project" data-id="${p.id}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div><div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近一次内容变化">${icon('clock')}最近变化 ${fmtTime(p.content_updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div></button>`).join('')}</div>` :
+    <div class="section-head"><div><h2>我的小说</h2><p class="subtle">${state.manage ? '勾选多个项目可批量删除，也可编辑项目信息' : '选择项目继续整理'}</p></div><div class="actions">${headActions}</div></div>
+    ${state.projects.length ? (state.manage ? manageBar() : '') + `<div class="project-grid">${state.projects.map(projectCard).join('')}</div>` :
     `<div class="empty-state"><div class="empty-icon">${icon('folder')}</div><h3>书库还没有小说</h3><p class="subtle">创建第一个项目，然后导入或编写章节。</p>${btn('创建第一个项目', 'new-project', 'plus', 'btn-main')}</div>`}`;
 }
 async function goHome() {
   selected.clear(); projectSelected.clear();
-  state.view = 'home'; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = '';
+  state.view = 'home'; state.manage = false; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderHome(); $('#sidebar').classList.remove('open');
 }
 async function openProject(id) {
   selected.clear();
   const [project, chapters, logs, reading] = await Promise.all([api('/projects/' + id), api('/projects/' + id + '/chapters'), api('/projects/' + id + '/logs'), api('/projects/' + id + '/reading')]);
-  state.view = 'project'; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = '';
+  state.view = 'project'; state.manage = false; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = '';
   await refreshProjects(); renderProject(); $('#sidebar').classList.remove('open');
 }
 async function reloadProject() {
@@ -308,52 +376,38 @@ function projectForm(edit = false, target = null) {
     dialog.close();
     if (edit) {
       if (state.view === 'project' && state.project?.id === savedId) { state.project = await api('/projects/' + savedId); await reloadProject(); }
-      else { await refreshProjects(); if (state.view === 'manage') renderManage(); else if (state.view === 'home') renderHome(); }
+      else { await refreshProjects(); if (state.view === 'home') renderHome(); }
     } else await openProject(result.id);
     toast('项目已保存');
   });
 }
-async function openManage() {
-  selected.clear(); projectSelected.clear();
-  state.view = 'manage'; state.project = null; state.reading = null;
-  await refreshProjects(); renderManage(); $('#sidebar').classList.remove('open');
-}
-function renderManage() {
-  $('#crumb').textContent = '项目管理';
-  const projects = state.projects;
-  const all = projects.length > 0 && projects.every(p => projectSelected.has(p.id));
-  const disabled = projectSelected.size ? '' : 'disabled';
-  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Project manager</div><h2>项目管理</h2><p class="subtle">编辑项目信息，或勾选多个项目批量删除。</p></div>${btn('新建项目', 'new-project', 'plus', 'btn-main')}</div>
-    <div class="panel"><div class="bulk-bar">
-      <label class="select-all"><input class="form-check-input" type="checkbox" id="projectSelectAll" ${all ? 'checked' : ''} ${projects.length ? '' : 'disabled'}> 全选</label>
-      <span class="subtle" id="projectSelectedCount" aria-live="polite">已选 ${projectSelected.size} 项</span>
-      <div class="actions">${btn('清空选择', 'project-clear', '', 'mini', disabled)}${btn('删除选中', 'projects-delete', 'trash', 'mini', disabled)}</div></div>
-      ${projects.length ? projects.map(p => `<div class="manage-row" data-project-row="${p.id}">
-        <input class="form-check-input" type="checkbox" data-project-check="${p.id}" aria-label="选择 ${esc(p.title)}" ${projectSelected.has(p.id) ? 'checked' : ''}>
-        ${coverVisual(p)}
-        <div class="row-title"><strong>${esc(p.title)}</strong>
-          <span class="subtle">${esc(p.author || '未填写作者')} · ${p.chapter_count} 章 · ${p.word_count.toLocaleString('zh-CN')} 字符</span>
-          <span class="subtle">最近内容变化：${fmtTime(p.content_updated_at)} · 阅读进度：${progressText(p)}</span></div>
-        <div class="row-actions">${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div>
-      </div>`).join('') : '<div class="panel-empty">暂无项目</div>'}</div>`;
-}
 function syncProjectSelection() {
-  if (state.view !== 'manage') return;
+  if (state.view !== 'home' || !state.manage) return;
   const projects = state.projects, count = projects.filter(p => projectSelected.has(p.id)).length;
   $('#projectSelectedCount').textContent = `已选 ${count} 项`;
   $('#projectSelectAll').checked = projects.length > 0 && count === projects.length;
   $('#projectSelectAll').indeterminate = count > 0 && count < projects.length;
   document.querySelectorAll('#main [data-action="project-clear"], #main [data-action="projects-delete"]').forEach(el => { el.disabled = count === 0; });
   document.querySelectorAll('[data-project-check]').forEach(el => { el.checked = projectSelected.has(Number(el.dataset.projectCheck)); });
+  document.querySelectorAll('[data-project-row]').forEach(el => { el.classList.toggle('selected', projectSelected.has(Number(el.dataset.projectRow))); });
+}
+function themeForm() {
+  const current = themeSettings();
+  const accents = Object.entries(ACCENTS).map(([id, a]) => `<button type="button" class="accent-swatch ${current.accent === id ? 'active' : ''}" data-action="pick-accent" data-accent="${id}" style="--swatch:var(--swatch-${id})"><span></span>${a.name}</button>`).join('');
+  const modes = [['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']].map(([id, name]) => `<button type="button" class="mode-option ${current.mode === id ? 'active' : ''}" data-action="pick-mode" data-mode="${id}">${name}</button>`).join('');
+  modal('外观设置', `<div class="field"><label class="form-label">主题色</label><div class="accent-list">${accents}</div></div>
+    <div class="field"><label class="form-label">显示模式</label><div class="mode-list">${modes}</div></div>
+    <p class="subtle">设置保存在本机浏览器，下次打开自动生效。</p>`, '', null);
 }
 function openChangelog() {
   selected.clear(); projectSelected.clear();
-  state.view = 'changelog'; state.project = null; state.reading = null;
+  state.view = 'changelog'; state.manage = false; state.project = null; state.reading = null;
   $('#crumb').textContent = '版本更新';
   renderSidebar();
-  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Changelog</div><h2>版本更新</h2><p class="subtle">记录墨栈每个版本的更新内容。</p></div></div>
-    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${v.date}</span><strong>${esc(v.title)}</strong></div>
-      <ul class="version-items">${v.items.map(item => `<li>${esc(item)}</li>`).join('')}</ul></article>`).join('')}</div>`;
+  const groups = v => VERSION_SECTIONS.filter(([key]) => (v[key] || []).length).map(([key, label]) =>
+    `<div class="version-group"><span class="version-cat ${key}">${label}</span><ul class="version-items">${v[key].map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`).join('');
+  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Changelog</div><h2>版本更新</h2><p class="subtle">记录墨栈每个版本的更新内容，按新增、优化、修复分类。</p></div></div>
+    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${v.date}</span><strong>${esc(v.title)}</strong></div>${groups(v)}</article>`).join('')}</div>`;
   $('#sidebar').classList.remove('open');
 }
 function chapterForm(id) {
@@ -744,8 +798,7 @@ function confirmDeleteProjects(ids) {
     if (state.project && ids.includes(state.project.id)) { await goHome(); }
     else {
       await refreshProjects();
-      if (state.view === 'manage') renderManage();
-      else if (state.view === 'home') renderHome();
+      if (state.view === 'home') renderHome();
       else if (state.view === 'project') renderProject();
     }
     toast(`已删除 ${ids.length} 个项目`);
@@ -866,8 +919,11 @@ document.addEventListener('click', async event => {
     switch (action) {
       case 'menu': $('#sidebar').classList.toggle('open'); break;
       case 'home': await goHome(); break;
-      case 'manage': await openManage(); break;
+      case 'toggle-manage': state.manage = !state.manage; if (!state.manage) projectSelected.clear(); renderHome(); break;
       case 'changelog': openChangelog(); break;
+      case 'theme-settings': themeForm(); break;
+      case 'pick-accent': saveTheme({ ...themeSettings(), accent: el.dataset.accent }); themeForm(); break;
+      case 'pick-mode': saveTheme({ ...themeSettings(), mode: el.dataset.mode }); themeForm(); break;
       case 'project-clear': projectSelected.clear(); syncProjectSelection(); break;
       case 'projects-delete': confirmDeleteProjects([...projectSelected]); break;
       case 'edit-project-manage': projectForm(true, state.projects.find(p => p.id === id)); break;
