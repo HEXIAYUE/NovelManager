@@ -62,7 +62,7 @@ module.exports = function chapterRoutes(store) {
   router.post('/web-import', async (req, res) => {
     if (req.body.authorized !== true) throw new HttpError(400, '请确认已获准使用网页内容');
     const fromInbox = req.body.inboxId !== undefined;
-    const pending = fromInbox ? db.prepare('SELECT id, url, title, html, kind, cover_data, cover_mime FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
+    const pending = fromInbox ? db.prepare('SELECT id, url, title, html, kind, cover_data, cover_mime, author, description FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
     if (fromInbox && !pending) throw new HttpError(404, '待导入网页不存在或已导入');
     const url = fromInbox ? '' : field(req.body.url, '网页地址', 2048, true);
     let items;
@@ -81,10 +81,19 @@ module.exports = function chapterRoutes(store) {
     }
     const ids = store.addChapters(req.params.projectId, items, '网页导入');
     if (fromInbox) {
-      const local = db.prepare('SELECT cover_mime FROM projects WHERE id = ?').get(req.params.projectId);
+      const local = db.prepare('SELECT author, description, cover_mime FROM projects WHERE id = ?').get(req.params.projectId);
       if (pending.cover_data && !local?.cover_mime) {
         db.prepare('UPDATE projects SET cover_data = ?, cover_mime = ?, cover_url = NULL, cover_version = cover_version + 1 WHERE id = ?').run(pending.cover_data, pending.cover_mime, req.params.projectId);
         store.log(req.params.projectId, '更新封面', '来自网页书签');
+      }
+      const filled = [];
+      const author = String(local?.author || '').trim() ? local.author : String(pending.author || '').trim();
+      if (author && author !== local.author) filled.push('作者');
+      const description = String(local?.description || '').trim() ? local.description : String(pending.description || '').trim();
+      if (description && description !== local.description) filled.push('简介');
+      if (filled.length) {
+        db.prepare('UPDATE projects SET author = ?, description = ? WHERE id = ?').run(author, description, req.params.projectId);
+        store.log(req.params.projectId, '补全项目信息', filled.join('、'));
       }
       db.prepare('DELETE FROM web_inbox WHERE id = ?').run(pending.id);
     }

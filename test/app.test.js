@@ -188,6 +188,8 @@ test('网页导入整本小说：书签打包多页经收件箱导入', async t 
   const payload = {
     url: 'https://www.trxs.cc/tongren/12028.html',
     title: '整本测试',
+    author: '测试作者',
+    description: '一段测试简介内容。',
     pages: [
       { url: 'https://www.trxs.cc/tongren/12028/1.html', title: '第一章 开始', html: '<h1>第一章 开始</h1><div class="content"><p>正文一</p></div>' },
       { url: 'https://www.trxs.cc/tongren/12028/2.html', title: '第二章 继续', html: '<h1>第二章 继续</h1><div class="content"><p>正文二</p></div>' }
@@ -213,6 +215,9 @@ test('网页导入整本小说：书签打包多页经收件箱导入', async t 
   assert.equal(chapters[0].content, '正文一');
   assert.equal(chapters[1].content, '正文二');
   assert.equal(chapters[0].source, 'https://www.trxs.cc/tongren/12028.html');
+  const after = await (await json('/projects/' + project.id)).json();
+  assert.equal(after.author, '测试作者');
+  assert.equal(after.description, '一段测试简介内容。');
   assert.equal((await (await json('/inbox')).json()).length, 0);
   const bad = await fetch(base + '/api/inbox/book', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=bad' });
   assert.equal(bad.status, 400);
@@ -541,4 +546,36 @@ test('项目封面上传、读取、替换和移除', async t => {
   const removed = await (await request(coverUrl, 'DELETE')).json();
   assert.equal(removed.has_cover, 0);
   assert.equal((await request(coverUrl, 'GET')).status, 404);
+});
+
+test('手机同步：局域网导出链接与二维码', async t => {
+  const db = openDatabase(':memory:');
+  const server = createServer(createApp({ database: db }));
+  const base = await listen(server);
+  t.after(async () => { await close(server); db.close(); });
+  const request = (url, method = 'GET', body) => fetch(base + '/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const project = await (await request('/projects', 'POST', { title: '同步测试' })).json();
+  const share = await (await request('/share/' + project.id)).json();
+  assert.ok(share.links.length >= 1);
+  const link = share.links[0];
+  assert.match(link.txt, /\/api\/export\/\d+\/.+\.txt$/);
+  assert.match(link.epub, /\/api\/export\/\d+\/.+\.epub$/);
+  assert.ok(decodeURIComponent(link.txt).includes('同步测试.txt'));
+  assert.equal((await request('/export/' + project.id)).status, 400);
+  await request('/projects/' + project.id + '/chapters/import', 'POST', { text: '第一章\n正文' });
+  const txt = await fetch(base + new URL(link.txt).pathname);
+  assert.equal(txt.status, 200);
+  assert.match(txt.headers.get('content-type'), /text\/plain/);
+  assert.match(await txt.text(), /正文/);
+  const epub = await fetch(base + new URL(link.epub).pathname);
+  assert.equal(epub.status, 200);
+  assert.equal(epub.headers.get('content-type'), 'application/epub+zip');
+  assert.equal((await fetch(base + '/api/export/' + project.id + '/unknown.json')).status, 404);
+  const qr = await fetch(base + link.txtQr);
+  assert.equal(qr.status, 200);
+  assert.match(qr.headers.get('content-type'), /image\/svg\+xml/);
+  assert.match(await qr.text(), /<svg/);
+  const epubQr = await fetch(base + link.epubQr);
+  assert.equal(epubQr.status, 200);
+  assert.equal((await request('/share/999')).status, 404);
 });

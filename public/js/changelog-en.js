@@ -1,5 +1,18 @@
 (() => {
   const releases = {
+    '1.2.3': {
+      title: 'Phone sync and web import improvements',
+      added: ['Added “Sync to phone”: the export dialog creates fixed LAN TXT / EPUB links and QR codes with the chapter count. On the same Wi-Fi, scan or paste a link to import the book, and the latest content is fetched whenever chapters change.'],
+      improved: [
+        'Whole-book web import now detects the cover, author and description and fills them into the project without overwriting existing values.',
+        'Whole-book crawling paces requests, retries after detecting login or verification pages, and stops with a notice when the site keeps blocking.',
+        'Phone sync downloads are more reliable: links include the book title and .txt / .epub suffix, support resumable Range requests, cache generated EPUB files and log export requests on the server.'
+      ],
+      fixed: [
+        'Web import filters out login and verification noise chapters and reports how many pages were skipped.',
+        'Fixed “Read” app network import failures by using download links with .txt / .epub suffixes.'
+      ]
+    },
     '1.2.2': {
       title: 'Reading appearance and time display',
       added: ['Reading settings now include colors, font, size, line spacing, text width and paragraph indentation, saved locally.'],

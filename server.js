@@ -7,6 +7,7 @@ const exportRoutes = require('./routes/export');
 const inboxRoutes = require('./routes/inbox');
 const storageRoutes = require('./routes/storage');
 const backupRoutes = require('./routes/backups');
+const shareRoutes = require('./routes/share');
 
 function createApp({ database = openDatabase(), exportDir = path.join(__dirname, 'data', 'exports') } = {}) {
   const app = express();
@@ -18,6 +19,7 @@ function createApp({ database = openDatabase(), exportDir = path.join(__dirname,
   app.use('/api/projects', projectRoutes(store));
   app.use('/api/projects/:projectId/chapters', chapterRoutes(store));
   app.use('/api/export', exportRoutes(store));
+  app.use('/api/share', shareRoutes(store));
   app.get('/vendor/bootstrap.min.css', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'bootstrap', 'dist', 'css', 'bootstrap.min.css')));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use((req, res, next) => {
@@ -35,6 +37,12 @@ function createApp({ database = openDatabase(), exportDir = path.join(__dirname,
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
-  createApp().listen(port, '127.0.0.1', () => console.log(`小说整理工具已启动：http://localhost:${port}`));
+  const host = process.env.HOST || '0.0.0.0';
+  createApp().listen(port, host, () => {
+    console.log(`小说整理工具已启动：http://localhost:${port}`);
+    if (host === '0.0.0.0') {
+      for (const address of shareRoutes.lanAddresses()) console.log(`手机同步（同一局域网）：http://${address}:${port}`);
+    }
+  });
 }
 module.exports = { createApp };

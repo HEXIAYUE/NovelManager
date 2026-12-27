@@ -32,7 +32,8 @@ function openDatabase(filename = path.join(__dirname, '..', 'data', 'novels', 'l
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
       html TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      kind TEXT NOT NULL DEFAULT 'page', cover_data BLOB, cover_mime TEXT
+      kind TEXT NOT NULL DEFAULT 'page', cover_data BLOB, cover_mime TEXT,
+      author TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS reading_progress (
       project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -58,6 +59,8 @@ function openDatabase(filename = path.join(__dirname, '..', 'data', 'novels', 'l
   if (!inboxColumns.has('kind')) db.exec("ALTER TABLE web_inbox ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'");
   if (!inboxColumns.has('cover_data')) db.exec('ALTER TABLE web_inbox ADD COLUMN cover_data BLOB');
   if (!inboxColumns.has('cover_mime')) db.exec('ALTER TABLE web_inbox ADD COLUMN cover_mime TEXT');
+  if (!inboxColumns.has('author')) db.exec("ALTER TABLE web_inbox ADD COLUMN author TEXT NOT NULL DEFAULT ''");
+  if (!inboxColumns.has('description')) db.exec("ALTER TABLE web_inbox ADD COLUMN description TEXT NOT NULL DEFAULT ''");
   return db;
 }
 

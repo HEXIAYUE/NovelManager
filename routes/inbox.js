@@ -43,6 +43,11 @@ function decodePack(code) {
 }
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const isJunkChapter = content => {
+  const t = String(content || '').replace(/\s+/g, '');
+  if (!t) return true;
+  return t.length < 120 && /(会员登陆|会员登录|用户登录|立即登录|登录后查看|请输入密码|用户名|验证码|访问过于频繁|请稍后再试)/.test(t);
+};
 
 function resultPage(ok, heading, message) {
   return `<!doctype html>
@@ -76,10 +81,10 @@ module.exports = function inboxRoutes(store) {
     res.json(db.prepare(`SELECT id, url, title, length(html) AS size, kind, (cover_mime IS NOT NULL) AS has_cover, created_at,
       CASE WHEN kind = 'book' THEN json_array_length(html) ELSE 0 END AS chapter_count FROM web_inbox ORDER BY id DESC`).all());
   });
-  function saveInbox(address, title, html, kind, cover) {
+  function saveInbox(address, title, html, kind, cover, info = {}) {
     return store.transaction(() => {
       db.prepare('DELETE FROM web_inbox WHERE url = ?').run(address.href);
-      const id = Number(db.prepare('INSERT INTO web_inbox (url, title, html, kind, cover_data, cover_mime) VALUES (?, ?, ?, ?, ?, ?)').run(address.href, title, html, kind, cover ? cover.bytes : null, cover ? cover.mime : null).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO web_inbox (url, title, html, kind, cover_data, cover_mime, author, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(address.href, title, html, kind, cover ? cover.bytes : null, cover ? cover.mime : null, info.author || '', info.description || '').lastInsertRowid);
       db.prepare('DELETE FROM web_inbox WHERE id NOT IN (SELECT id FROM web_inbox ORDER BY id DESC LIMIT ?)').run(LIMIT);
       return id;
     });
@@ -98,7 +103,9 @@ module.exports = function inboxRoutes(store) {
     const cover = await resolveCover(req.body);
     const html = field(req.body.html, '网页内容', 10000000, kind !== 'image');
     if (kind === 'image' && !cover) throw new HttpError(400, '图片条目缺少图片数据');
-    const id = saveInbox(address, title, html, kind, cover);
+    const author = field(req.body.author, '作者', 100).trim();
+    const description = field(req.body.description, '简介', 5000).trim();
+    const id = saveInbox(address, title, html, kind, cover, { author, description });
     res.status(201).json({ id, url: address.href, title, size: html.length, kind, has_cover: Boolean(cover) });
   });
   router.post('/book', express.urlencoded({ extended: false, limit: '60mb' }), async (req, res) => {
@@ -110,17 +117,25 @@ module.exports = function inboxRoutes(store) {
       const title = field(payload.title, '网页标题', 300).trim() || '网页小说';
       if (!Array.isArray(payload.pages) || !payload.pages.length || payload.pages.length > 5000) throw new HttpError(400, '未抓取到章节页面');
       const chapters = [];
+      let junk = 0;
       for (const page of payload.pages) {
         if (!page || typeof page.html !== 'string' || page.html.length > 3000000) continue;
         try {
-          chapters.push(...importHtml(page.html, String(page.title || title).slice(0, 200)));
+          for (const chapter of importHtml(page.html, String(page.title || title).slice(0, 200))) {
+            if (isJunkChapter(chapter.content)) { junk++; continue; }
+            chapters.push(chapter);
+          }
         } catch {}
       }
-      if (!chapters.length) throw new HttpError(400, '未能从网页中识别出正文');
+      if (!chapters.length) throw new HttpError(400, '未能从网页中识别出正文（可能站点要求登录或限制了访问）');
       if (chapters.length > 10000 || chapters.some(c => c.title.length > 200 || c.content.length > 5000000)) throw new HttpError(400, '章节数量或长度无效');
       const cover = await resolveCover(payload);
-      saveInbox(address, title, JSON.stringify(chapters), 'book', cover);
-      res.type('html').send(resultPage(true, `已发送到墨栈：${title}`, `共 ${chapters.length} 章。回到墨栈窗口点「刷新列表」，再在列表里点「导入」即可导入整本。`));
+      const author = field(payload.author, '作者', 100).trim();
+      const description = field(payload.description, '简介', 5000).trim();
+      saveInbox(address, title, JSON.stringify(chapters), 'book', cover, { author, description });
+      const skipped = Math.max(0, Math.min(5000, Number(payload.skipped) || 0));
+      const note = skipped + junk ? `（另有 ${skipped + junk} 页未抓取成功已跳过，可稍后重试）` : '';
+      res.type('html').send(resultPage(true, `已发送到墨栈：${title}`, `共 ${chapters.length} 章${note}。回到墨栈窗口点「刷新列表」，再在列表里点「导入」即可导入整本。`));
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500;
       if (status >= 500) console.error(error);
