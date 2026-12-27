@@ -6,3 +6,4 @@ data/exports/*
 *.sqlite-wal
 .env
 .screenshots/
+null

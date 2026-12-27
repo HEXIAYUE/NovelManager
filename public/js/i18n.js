@@ -254,13 +254,16 @@ Changelog|Changelog
       [/^已删除 (\d+) 章$/, m => 'Deleted ' + m[1] + ' chapters'],
       [/^已修改 (\d+) 章$/, m => 'Updated ' + m[1] + ' chapters'],
       [/^小说书库 \/ (.+)$/, m => 'Novel library / ' + m[1]],
-      [/^第 (\d+) \/ (\d+) 章 · (.*)$/, m => 'Chapter ' + m[1] + ' / ' + m[2] + ' · ' + m[3]]
-      ,[/^第 (\d+)–(\d+) 章，共 (\d+) 章 · 第 (\d+) \/ (\d+) 页$/, m => 'Chapters ' + m[1] + '–' + m[2] + ' of ' + m[3] + ' · Page ' + m[4] + ' / ' + m[5]]
-      ,[/^已开始导出 (TXT|EPUB)$/, m => m[1] + ' download started.']
-      ,[/^清理选中的 (\d+) 章$/, m => 'Clean ' + m[1] + ' selected chapters']
-      ,[/^整本 · (\d+) 章$/, m => 'Full book · ' + m[1] + ' chapters']
-      ,[/^(.+) 的序号$/, m => m[1] + ' sequence number']
-      ,[/^请输入 1 到 (\d+) 之间的序号$/, m => 'Enter a sequence number between 1 and ' + m[1]]
+      [/^第 (\d+) \/ (\d+) 章 · (.*)$/, m => 'Chapter ' + m[1] + ' / ' + m[2] + ' · ' + m[3]],
+      [/^第 (\d+)–(\d+) 章，共 (\d+) 章 · 第 (\d+) \/ (\d+) 页$/, m => 'Chapters ' + m[1] + '–' + m[2] + ' of ' + m[3] + ' · Page ' + m[4] + ' / ' + m[5]],
+      [/^已开始导出 (TXT|EPUB)$/, m => m[1] + ' download started.'],
+      [/^清理选中的 (\d+) 章$/, m => 'Clean ' + m[1] + ' selected chapters'],
+      [/^整本 · (\d+) 章$/, m => 'Full book · ' + m[1] + ' chapters'],
+      [/^(.+) 的序号$/, m => m[1] + ' sequence number'],
+      [/^请输入 1 到 (\d+) 之间的序号$/, m => 'Enter a sequence number between 1 and ' + m[1]],
+      [/^最近内容变化：(.+) · 阅读进度：(.*)$/, m => 'Last content update: ' + m[1] + ' · Reading progress: ' + translate(m[2])],
+      [/^确定永久删除选中的 (\d+) 章吗？此操作无法撤销。$/, m => 'Permanently delete ' + m[1] + ' selected chapters? This cannot be undone.'],
+      [/^确定删除“(.+)”吗？此操作无法撤销。$/, m => 'Delete “' + m[1] + '”? This cannot be undone.']
     ];
     for (const [pattern, format] of patterns) {
       const match = text.match(pattern);

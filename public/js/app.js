@@ -462,7 +462,7 @@ function chapterRows() {
 function renderProject() {
   const p = state.project;
   $('#crumb').textContent = '小说书库 / ' + p.title;
-  $('#main').innerHTML = `<div class="page-head"><div class="project-heading">${coverVisual(p, 'detail-cover')}<div><div class="eyebrow">Project workspace</div><h1>${esc(p.title)}</h1><p class="subtle">${esc(p.author || '未填写作者')} · ${state.chapters.length} 章</p><p class="subtle project-meta">最近内容变化：${fmtTime(p.content_updated_at)} · 阅读进度：${projectReadingText(state.chapters, state.reading)}</p>${p.description ? `<p class="subtle">${esc(p.description)}</p>` : ''}</div></div>
+  $('#main').innerHTML = `<div class="page-head"><div class="project-heading">${coverVisual(p, 'detail-cover')}<div><div class="eyebrow">Project workspace</div><h1>${esc(p.title)}</h1><p class="subtle"><span ${p.author ? 'data-no-translate' : ''}>${esc(p.author || '未填写作者')}</span> · <span>${state.chapters.length} 章</span></p><p class="subtle project-meta">最近内容变化：${fmtTime(p.content_updated_at)} · 阅读进度：${projectReadingText(state.chapters, state.reading)}</p>${p.description ? `<p class="subtle" data-no-translate>${esc(p.description)}</p>` : ''}</div></div>
     <div class="actions">${btn('项目设置', 'edit-project', 'edit')}${btn('阅读', 'reader', 'eye', 'btn-main')}${btn('导出', 'export', 'download')}</div></div>
     <div class="panel"><div class="tabs"><button class="tab ${state.tab === 'chapters' ? 'active' : ''}" data-action="tab-chapters">章节管理</button><button class="tab ${state.tab === 'logs' ? 'active' : ''}" data-action="tab-logs">处理记录</button></div>
     ${state.tab === 'chapters' ? `<div class="toolbar"><input class="form-control search" id="chapterSearch" placeholder="搜索章节标题" value="${esc(state.search)}"><div class="actions">
@@ -587,7 +587,7 @@ async function openStorage(push = true) {
     <p class="subtle storage-note">总大小按本地数据文件实际大小统计。每本小说按数据库中的文本、封面等数据字节数和对应导出文件估算。数据库共享页面和其他文件计入总大小。</p>`;
 }
 async function restoreBackup(file, name) {
-  if (!window.confirm('导入将把备份中的小说合并到书库，已有小说会保留。继续导入？')) return;
+  if (!window.confirm(window.uiText?.('导入将把备份中的小说合并到书库，已有小说会保留。继续导入？') || '导入将把备份中的小说合并到书库，已有小说会保留。继续导入？')) return;
   let result;
   if (name) result = await api('/backups/' + encodeURIComponent(name) + '/import', 'POST');
   else {
@@ -1351,6 +1351,10 @@ document.addEventListener('click', async event => {
       }
     }
   } catch (error) { toast(error.message); }
+});
+document.addEventListener('ui-language-change', () => {
+  if (state.view === 'changelog') openChangelog(false);
+  if (reader) onReaderScroll();
 });
 if (typeof location !== 'undefined' && typeof window !== 'undefined') {
   window.addEventListener('popstate', () => { if (dialog.open) dialog.close(); applyRoute(); });
