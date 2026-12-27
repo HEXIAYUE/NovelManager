@@ -10,6 +10,7 @@ test('工作台渲染与章节表单调用正确接口', async () => {
     if (!elements.has(selector)) elements.set(selector, {
       innerHTML: '', textContent: '', dataset: {}, open: false,
       classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {}, getAttribute() { return null; }, addEventListener() {},
       showModal() { this.open = true; }, close() { this.open = false; }
     });
     return elements.get(selector);
@@ -21,7 +22,7 @@ test('工作台渲染与章节表单调用正确接口', async () => {
     addEventListener: (name, fn) => { events[name] = fn; }
   };
   const context = vm.createContext({
-    document, setTimeout: () => 0, clearTimeout() {},
+    document, window: { addEventListener() {}, dispatchEvent() {} }, setTimeout: () => 0, clearTimeout() {},
     FormData: class { constructor(data) { this.data = data; } [Symbol.iterator]() { return Object.entries(this.data)[Symbol.iterator](); } },
     fetch: async (url, options) => {
       calls.push({ url, ...options });
@@ -72,6 +73,16 @@ test('工作台渲染与章节表单调用正确接口', async () => {
     vm.runInContext(form, context);
     assert.ok(element('#dialogBody').innerHTML.includes('modalForm'));
   }
+  vm.runInContext('webForm()', context);
+  assert.match(element('#dialogBody').innerHTML, /class="warn-text"[^>]*>[^<]*「刷新列表」/);
+  vm.runInContext("state.chapters = [{ id: 1, title: '第一章', content: '甲' }, { id: 2, title: '第二章', content: '乙' }]; readChapter(1);", context);
+  assert.match(element('#dialogBody').innerHTML, /下一章/);
+  assert.doesNotMatch(element('#dialogBody').innerHTML, /上一章/);
+  vm.runInContext('readChapter(2)', context);
+  assert.match(element('#dialogBody').innerHTML, /上一章/);
+  assert.doesNotMatch(element('#dialogBody').innerHTML, /下一章/);
+  vm.runInContext("state.chapters = [{ id: 1, title: '唯一章', content: '甲' }]; readChapter(1);", context);
+  assert.doesNotMatch(element('#dialogBody').innerHTML, /上一章|下一章/);
   vm.runInContext('projectForm()', context);
   assert.match(element('#dialogBody').innerHTML, /class="req"/);
   assert.match(element('#dialogBody').innerHTML, /required-note/);
@@ -113,6 +124,20 @@ test('工作台渲染与章节表单调用正确接口', async () => {
   assert.match(vm.runInContext('bookmarkletCode()', context), /kind:'image'/);
   assert.match(vm.runInContext('bookmarkletCode()', context), /\/inbox-receive\.html#/);
   assert.match(vm.runInContext('bookmarkletCode()', context), /CompressionStream/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /\/api\/inbox\/book/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /下一\[章节页回话\]/);
+  vm.runInContext("state.inbox.push({ id: 11, url: 'https://x/book', title: '整本小说', kind: 'book', chapter_count: 12, size: 9000 });", context);
+  assert.match(vm.runInContext('inboxRows()', context), /整本 · 12 章/);
+  assert.match(vm.runInContext('bookmarkletCode()', context), /gb18030/);
+  vm.runInContext("state.chapters = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, title: '第' + (i + 1) + '章', content: '' })); state.search = ''; state.page = 1;", context);
+  assert.equal((vm.runInContext('chapterRows()', context).match(/data-chapter-row=/g) || []).length, 50);
+  assert.match(vm.runInContext('chapterPager()', context), /第 1 \/ 2 页/);
+  assert.match(vm.runInContext('chapterPager()', context), /data-action="page-next"/);
+  vm.runInContext('state.page = 2;', context);
+  assert.equal((vm.runInContext('chapterRows()', context).match(/data-chapter-row=/g) || []).length, 10);
+  assert.match(vm.runInContext('chapterPager()', context), /第 2 \/ 2 页/);
+  vm.runInContext("state.search = '第1';", context);
+  assert.match(vm.runInContext('chapterPager()', context) + vm.runInContext('chapterRows()', context), /第1章/);
   await vm.runInContext('openProject(1)', context);
   vm.runInContext("state.chapters = [{id: 1, title: '第一章', content: ''}]; state.project.has_local_cover = false; exportForm();", context);
   assert.match(element('#dialogBody').innerHTML, /没有本地封面/);

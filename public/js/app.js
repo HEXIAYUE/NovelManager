@@ -1,4 +1,5 @@
 const paths = {
+  storage: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/>',
   grid: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   book: '<path d="M4 5c3-1 6-.5 8 2 2-2.5 5-3 8-2v14c-3-1-6-.5-8 2-2-2.5-5-3-8-2zM12 7v14"/>',
@@ -21,32 +22,47 @@ const paths = {
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ''}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const $ = selector => document.querySelector(selector);
-const state = { view: 'home', manage: false, projects: [], project: null, chapters: [], logs: [], inbox: [], reading: null, tab: 'chapters', search: '' };
+const state = { view: 'home', manage: false, projects: [], project: null, chapters: [], logs: [], inbox: [], reading: null, tab: 'chapters', search: '', page: 1 };
 const selected = new Set();
 const projectSelected = new Set();
 const VERSION_SECTIONS = [['added', '新增'], ['improved', '优化'], ['fixed', '修复']];
 const VERSIONS = [
   {
-    version: '1.2.2', date: '2026-12-26T22:46:53Z', title: '阅读外观与时间显示',
-    added: ['阅读设置支持配色、字体、字号、行距、正文宽度和段首缩进，并保存本机设置'],
-    improved: ['书库和侧栏提供独立阅读入口，项目按最近操作排序', '网站时间按系统时区显示'],
+    version: '1.2.2', date: '2026-12-26T22:46:53Z', title: '阅读外观、空间统计与备份',
+    added: [
+      '阅读设置支持配色、字体、字号、行距、正文宽度和段首缩进，并保存本机设置',
+      '新增空间统计页面：在侧栏点“空间统计”，查看各小说项目的数据占用和本地导出文件占用',
+      '新增数据备份：空间统计页可一键备份到本地 data/backups、导出备份 zip 文件、导入备份（合并为新项目），备份列表支持下载和恢复，单个备份上限 200 MB',
+      '新增中英文界面切换：右上角“中文 / EN”按钮可切换界面语言并记住选择'
+    ],
+    improved: [
+      '书库和侧栏提供独立阅读入口，项目按最近操作排序',
+      '网站时间按系统时区显示',
+      '导出 TXT / EPUB 改为浏览器直接下载，不再在服务端导出目录留存副本，处理记录改为显示导出章数'
+    ],
     fixed: ['统一图标与按钮对齐']
   },
   {
     version: '1.2.1', date: '2026-12-27', title: '路由与细节优化',
     added: [
-      '新增前端路由：书库 /、项目 /projects/:id、版本更新 /changelog，浏览器与鼠标侧键前进后退可用，刷新和直接打开地址也能恢复页面'
+      '新增前端路由：书库 /、项目 /projects/:id、版本更新 /changelog，浏览器与鼠标侧键前进后退可用，刷新和直接打开地址也能恢复页面',
+      '章节管理新增分页：每页显示 50 章，支持首页 / 上一页 / 下一页 / 末页切换，搜索时自动回到第 1 页'
     ],
     improved: [
       '项目设置中移除现有封面改为点击封面图右上角的删除按钮，可撤销，保存后生效',
       '新增章节与编辑章节弹窗支持填写序号，保存后自动按序号重新排序',
       '网页导入弹窗的操作说明改写为分步指引：复制书签代码后在书签栏手动添加书签（不再用拖拽，避免浏览器把墨栈网址存成书签），再在小说页点书签发送、列表导入与抓取封面',
+      '网页导入支持导入整本小说：在任意章节页或目录页点书签后，书签会自动翻页抓取全部章节并发回墨栈，在列表里点「导入」即可按章节顺序导入整本；找不到目录或「下一章」链接时仍只发送当前页',
+      '网页导入的抓取进度改为页面居中显示（带进度条），抓取完成后显示“正在发送到墨栈”的加载状态，直到结果页出现',
       '修复在部分小说站点（如 trxs.cc）点书签提示“发送失败”的问题：书签改为弹出一个墨栈小窗口回传页面内容，不再受小说站点的内容安全策略（CSP）或本地网络限制影响；旧书签需重新复制代码更新',
       '书库卡片的时间标签由“最近操作”改为“最近更新”，显示最近内容变化时间；书库列表改为按最近阅读时间排序（读过的按最后阅读时间排在前面），未读过的小说按最近更新时间排序',
       '阅读页接入路由 /projects/:id/read：鼠标侧键后退会保存进度并关闭阅读返回项目页，前进可重新打开阅读，直接打开该地址也能恢复阅读位置'
     ],
     fixed: [
-      'EPUB 封面页不再放入正文阅读顺序，导入阅读后目录里不再多出 cover 一项（封面图片仍正常显示）'
+      'EPUB 封面页不再放入正文阅读顺序，导入阅读后目录里不再多出 cover 一项（封面图片仍正常显示）',
+      '单章阅读弹窗：第一章不再显示「上一章」，最后一章不再显示「下一章」，只有一章时两个按钮都不显示',
+      '修复整本抓取完成后浏览器拦截弹出窗口、导致内容没有发到墨栈（刷新列表看不到）的问题：改为在当前标签页跳转到墨栈提示页，并提供「返回小说页」按钮',
+      '修复网页导入整本小说后章节标题和正文乱码的问题：抓取章节页时自动识别 GBK / GB2312 / GB18030 等页面编码再解析'
     ]
   },
   {
@@ -167,8 +183,8 @@ function projectReadingText(chapters, reading) {
   const percent = Math.min(100, Math.round(((index + (reading.position || 0)) / chapters.length) * 100));
   return `第 ${index + 1} / ${chapters.length} 章 · ${percent}%`;
 }
-async function api(path, method = 'GET', body) {
-  const response = await fetch('/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function api(path, method = 'GET', body, options = {}) {
+  const response = await fetch('/api' + path, { ...options, method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!response.ok) {
     let message = '请求失败';
     try { message = (await response.json()).error || message; } catch {}
@@ -198,7 +214,7 @@ function modal(title, content, submitLabel, handler, wide = false) {
   dialog.classList.toggle('wide', wide);
   const hasRequired = content.includes('class="req"');
   $('#dialogBody').innerHTML = `<form id="modalForm"><div class="dialog-head"><h2 id="dialogTitle">${esc(title)}</h2><button type="button" class="dialog-close" data-action="close" aria-label="关闭">${icon('close')}</button></div>
-    <div class="dialog-content">${content}</div><div class="dialog-error" id="dialogError" role="alert" hidden></div><div class="dialog-actions">${hasRequired ? '<span class="subtle required-note">带 <em class="req">*</em> 的为必填项</span>' : ''}${btn('关闭', 'close', '', 'btn-soft')}
+    <div class="dialog-content">${content}</div><div class="dialog-error" id="dialogError" role="alert" hidden></div><div class="dialog-actions">${hasRequired ? '<span class="subtle required-note"><em class="req">*</em> <span>必填项</span></span>' : ''}${btn('关闭', 'close', '', 'btn-soft')}
     ${submitLabel ? `<button class="btn-main" type="submit">${esc(submitLabel)}</button>` : ''}</div></form>`;
   submitHandler = handler;
   if (!dialog.open) dialog.showModal();
@@ -226,6 +242,7 @@ document.addEventListener('submit', async event => {
 async function refreshProjects() { state.projects = await api('/projects'); renderSidebar(); }
 function renderSidebar() {
   $('#homeLink').classList.toggle('active', state.view === 'home' && !state.project);
+  $('#storageLink')?.classList.toggle('active', state.view === 'storage');
   $('#changelogLink')?.classList.toggle('active', state.view === 'changelog');
   $('#sideProjects').innerHTML = state.projects.length ? state.projects.map(p =>
     `<div class="side-project ${state.project?.id === p.id ? 'active' : ''}" data-action="open-project" data-id="${p.id}" title="点击编辑项目"><button class="side-project-open" data-action="open-project" data-id="${p.id}" aria-label="编辑项目 ${esc(p.title)}">${icon('book')}<span>${esc(p.title)}</span><small>编辑</small></button>
@@ -299,13 +316,13 @@ function projectCard(p) {
   const info = `<div class="card-meta"><span>${p.chapter_count} 章</span><span>${p.word_count.toLocaleString('zh-CN')} 字符</span></div><div class="card-info"><span title="最近内容变化时间">${icon('clock')}最近更新 ${fmtTime(p.content_updated_at || p.updated_at)}</span><span title="阅读进度">${icon('book')}${progressText(p)}</span></div>`;
   if (!state.manage) {
     return `<div class="project-card" data-action="open-project" data-id="${p.id}" title="点击进入项目编辑">
-      <button class="card-open" data-action="open-project" data-id="${p.id}" aria-label="编辑项目 ${esc(p.title)}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div></button>
+      <button class="card-open" data-action="open-project" data-id="${p.id}" aria-label="编辑项目 ${esc(p.title)}"><div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle" ${p.author ? 'data-no-translate' : ''}>${esc(p.author || '未填写作者')}</p></div></div></button>
       ${info}<div class="card-actions"><span class="card-edit-hint">${icon('edit')}点击编辑</span>
       ${btn('阅读', 'open-project-reader', 'book', 'btn-main', `data-id="${p.id}" ${p.chapter_count ? '' : 'disabled'}`)}</div></div>`;
   }
   return `<div class="project-card manage ${projectSelected.has(p.id) ? 'selected' : ''}" data-project-row="${p.id}">
     <label class="manage-check"><input class="form-check-input" type="checkbox" data-project-check="${p.id}" aria-label="选择 ${esc(p.title)}" ${projectSelected.has(p.id) ? 'checked' : ''}></label>
-    <div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle">${esc(p.author || '未填写作者')}</p></div></div>${info}
+    <div class="card-book">${coverVisual(p)}<div class="row-title"><h3>${esc(p.title)}</h3><p class="subtle" ${p.author ? 'data-no-translate' : ''}>${esc(p.author || '未填写作者')}</p></div></div>${info}
     <div class="row-actions card-actions">${btn('阅读', 'open-project-reader', 'book', 'mini', `data-id="${p.id}" ${p.chapter_count ? '' : 'disabled'}`)}${btn('打开', 'open-project', '', 'mini', `data-id="${p.id}"`)}${btn('编辑', 'edit-project-manage', '', 'mini', `data-id="${p.id}"`)}${btn('删除', 'delete-project-manage', 'trash', 'mini', `data-id="${p.id}"`)}</div></div>`;
 }
 function manageBar() {
@@ -330,7 +347,7 @@ function renderHome() {
 }
 async function goHome(push = true) {
   selected.clear(); projectSelected.clear();
-  state.view = 'home'; state.manage = false; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = '';
+  state.view = 'home'; state.manage = false; state.project = null; state.reading = null; state.tab = 'chapters'; state.search = ''; state.page = 1;
   await refreshProjects(); renderHome(); $('#sidebar').classList.remove('open');
   setRoute('/', push);
 }
@@ -338,7 +355,7 @@ async function openProject(id, push = true) {
   selected.clear();
   await api('/projects/' + id + '/activity', 'POST');
   const [project, chapters, logs, reading] = await Promise.all([api('/projects/' + id), api('/projects/' + id + '/chapters'), api('/projects/' + id + '/logs'), api('/projects/' + id + '/reading')]);
-  state.view = 'project'; state.manage = false; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = '';
+  state.view = 'project'; state.manage = false; state.project = project; state.chapters = chapters; state.logs = logs; state.reading = reading; state.tab = 'chapters'; state.search = ''; state.page = 1;
   await refreshProjects(); renderProject(); $('#sidebar').classList.remove('open');
   setRoute('/projects/' + id, push);
 }
@@ -348,6 +365,7 @@ function parseRoute(pathname) {
   const match = /^\/projects\/(\d+)\/?$/.exec(pathname || '');
   if (match) return { view: 'project', id: Number(match[1]) };
   if (/^\/changelog\/?$/.test(pathname || '')) return { view: 'changelog' };
+  if (/^\/storage\/?$/.test(pathname || '')) return { view: 'storage' };
   return { view: 'home' };
 }
 function setRoute(path, push = true) {
@@ -364,6 +382,7 @@ async function applyRoute() {
     } else {
       await closeReader(false);
       if (route.view === 'changelog') openChangelog(false);
+      else if (route.view === 'storage') await openStorage(false);
       else await goHome(false);
     }
   } catch (error) {
@@ -384,9 +403,31 @@ async function reloadProject() {
   for (const id of selected) if (!existing.has(id)) selected.delete(id);
   await refreshProjects(); renderProject();
 }
+const PAGE_SIZE = 50;
 function visibleChapters() {
   const query = state.search.trim().toLowerCase();
   return state.chapters.filter(c => c.title.toLowerCase().includes(query));
+}
+function chapterPageCount() { return Math.max(1, Math.ceil(visibleChapters().length / PAGE_SIZE)); }
+function clampPage() { state.page = Math.min(Math.max(1, state.page || 1), chapterPageCount()); }
+function pageChapters() {
+  clampPage();
+  const start = (state.page - 1) * PAGE_SIZE;
+  return visibleChapters().slice(start, start + PAGE_SIZE);
+}
+function chapterPager() {
+  const total = visibleChapters().length, pages = chapterPageCount();
+  if (pages <= 1) return '';
+  const from = (state.page - 1) * PAGE_SIZE + 1, to = Math.min(total, state.page * PAGE_SIZE);
+  return `<div class="chapter-pager"><span class="subtle">第 ${from}–${to} 章，共 ${total} 章 · 第 ${state.page} / ${pages} 页</span><div class="actions">
+    ${btn('首页', 'page-first', '', 'mini', state.page <= 1 ? 'disabled' : '')}${btn('上一页', 'page-prev', '', 'mini', state.page <= 1 ? 'disabled' : '')}${btn('下一页', 'page-next', '', 'mini', state.page >= pages ? 'disabled' : '')}${btn('末页', 'page-last', '', 'mini', state.page >= pages ? 'disabled' : '')}</div></div>`;
+}
+function renderChapterList() {
+  const rows = $('#chapterRows');
+  if (rows) rows.innerHTML = chapterRows();
+  const pager = $('#chapterPager');
+  if (pager) pager.innerHTML = chapterPager();
+  syncSelection();
 }
 function selectionBar() {
   const rows = visibleChapters(), count = selected.size;
@@ -411,7 +452,7 @@ function syncSelection() {
 }
 function chapterRows() {
   const query = state.search.trim().toLowerCase();
-  const rows = visibleChapters();
+  const rows = pageChapters();
   return rows.length ? rows.map(c => {
     const i = state.chapters.indexOf(c);
     return `<div class="chapter-row" data-chapter-row="${c.id}"><span class="drag-handle" data-drag-handle title="按住拖动排序" aria-hidden="true">${icon('grip')}</span><input class="form-check-input chapter-check" type="checkbox" data-chapter-check="${c.id}" aria-label="选择 ${esc(c.title)}" ${selected.has(c.id) ? 'checked' : ''}><input class="chapter-number" type="number" min="1" max="${state.chapters.length}" value="${i + 1}" data-chapter-number="${c.id}" aria-label="${esc(c.title)} 的序号" title="输入序号后回车排序"><div class="row-title"><strong>${esc(c.title)}</strong><span class="subtle">${c.content.length.toLocaleString('zh-CN')} 字符</span></div>
@@ -425,7 +466,7 @@ function renderProject() {
     <div class="actions">${btn('项目设置', 'edit-project', 'edit')}${btn('阅读', 'reader', 'eye', 'btn-main')}${btn('导出', 'export', 'download')}</div></div>
     <div class="panel"><div class="tabs"><button class="tab ${state.tab === 'chapters' ? 'active' : ''}" data-action="tab-chapters">章节管理</button><button class="tab ${state.tab === 'logs' ? 'active' : ''}" data-action="tab-logs">处理记录</button></div>
     ${state.tab === 'chapters' ? `<div class="toolbar"><input class="form-control search" id="chapterSearch" placeholder="搜索章节标题" value="${esc(state.search)}"><div class="actions">
-      ${btn('网页导入', 'web-import', 'link')}${btn('导入 HTML/TXT', 'import', 'upload')}${btn('清理', 'clean', 'clean')}${btn('新增章节', 'new-chapter', 'plus', 'btn-main')}</div></div><div class="bulk-bar" id="bulkBar">${selectionBar()}</div><div id="chapterRows">${chapterRows()}</div>` :
+      ${btn('网页导入', 'web-import', 'link')}${btn('导入 HTML/TXT', 'import', 'upload')}${btn('清理', 'clean', 'clean')}${btn('新增章节', 'new-chapter', 'plus', 'btn-main')}</div></div><div class="bulk-bar" id="bulkBar">${selectionBar()}</div><div id="chapterRows">${chapterRows()}</div><div id="chapterPager">${chapterPager()}</div>` :
       (state.logs.length ? state.logs.map(l => `<div class="log-row"><span class="log-action">${esc(l.action)}</span><div class="row-title">${esc(l.detail)}</div><span class="subtle">${esc(fmtTime(l.created_at))}</span></div>`).join('') : '<div class="panel-empty">暂无处理记录</div>') }</div>`;
   if (state.tab === 'chapters') syncSelection();
 }
@@ -483,9 +524,90 @@ function openChangelog(push = true) {
   const groups = v => VERSION_SECTIONS.filter(([key]) => (v[key] || []).length).map(([key, label]) =>
     `<div class="version-group"><span class="version-cat ${key}">${label}</span><ul class="version-items">${v[key].map(item => `<li>${esc(item)}</li>`).join('')}</ul></div>`).join('');
   $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Changelog</div><h2>版本更新</h2><p class="subtle">记录墨栈每个版本的更新内容，按新增、优化、修复分类。</p></div></div>
-    <div class="version-list">${VERSIONS.map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${esc(versionTime(v.date))}</span><strong>${esc(v.title)}</strong></div>${groups(v)}</article>`).join('')}</div>`;
+    <div class="version-list">${VERSIONS.map(v => window.localizeVersion?.(v) || v).map((v, i) => `<article class="panel version-card"><div class="version-head"><span class="version-tag ${i === 0 ? 'latest' : ''}">V${v.version}</span>${i === 0 ? '<span class="version-badge">当前版本</span>' : ''}<span class="subtle">${esc(versionTime(v.date))}</span><strong>${esc(v.title)}</strong></div>${groups(v)}</article>`).join('')}</div>`;
   $('#sidebar').classList.remove('open');
 }
+function formatBytes(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return n + ' B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(Math.floor(Math.log(n) / Math.log(1024)) - 1, units.length - 1);
+  return (n / Math.pow(1024, index + 1)).toFixed(2) + ' ' + units[index];
+}
+let storageRequest = 0;
+async function openStorage(push = true) {
+  const request = ++storageRequest;
+  selected.clear(); projectSelected.clear();
+  state.view = 'storage'; state.manage = false; state.project = null; state.reading = null;
+  $('#crumb').textContent = '空间统计';
+  renderSidebar();
+  setRoute('/storage', push);
+  $('#sidebar').classList.remove('open');
+  $('#main').innerHTML = '<div class="panel-empty">正在统计本地空间…</div>';
+  let data, backups;
+  try {
+    [data, backups] = await Promise.all([
+      api('/storage', 'GET', undefined, { cache: 'no-store' }),
+      api('/backups', 'GET', undefined, { cache: 'no-store' })
+    ]);
+  }
+  catch (error) {
+    if (state.view === 'storage' && request === storageRequest) $('#main').innerHTML = `<div class="empty-state"><h3>统计加载失败</h3><p class="subtle">${esc(error.message)}</p>${btn('重新统计', 'storage', 'clock', 'btn-main')}</div>`;
+    return;
+  }
+  if (state.view !== 'storage' || request !== storageRequest) return;
+  const rows = data.projects.map(p => {
+    const percent = data.total_bytes ? Math.min(100, p.total_bytes / data.total_bytes * 100) : 0;
+    return `<div class="storage-row">
+      <div class="storage-row-head"><button class="storage-title" data-action="open-project" data-id="${p.id}">${esc(p.title)}</button>
+      <strong title="${p.total_bytes} B">${formatBytes(p.total_bytes)}</strong></div>
+      <div class="storage-track" aria-hidden="true"><span style="width:${percent}%"></span></div>
+      <p class="subtle">数据库内容 ${formatBytes(p.data_bytes)} · 历史导出 ${formatBytes(p.export_bytes)} · 占总空间 ${percent.toFixed(1)}%</p>
+    </div>`;
+  }).join('');
+  $('#main').innerHTML = `<div class="section-head"><div><div class="eyebrow">Local storage</div><h2>空间统计</h2><p class="subtle">查看小说数据和本地导出文件的空间占用。</p></div>
+    ${btn('刷新统计', 'storage', 'clock', 'btn-soft')}</div>
+    <div class="stats storage-stats">${stat('本地总大小', formatBytes(data.total_bytes), 'storage')}${stat('数据库文件', formatBytes(data.database_bytes), 'file')}${stat('小说数量', data.projects.length, 'book')}</div>
+    <section class="panel backup-panel">
+      <div class="storage-section-head"><div><h3>备份与恢复</h3><p class="subtle">备份包含小说、章节、封面、阅读进度、记录和导出文件。</p></div></div>
+      <div class="actions backup-actions">
+        ${btn('备份到本地', 'backup-local', 'storage', 'btn-main')}
+        ${btn('导出备份', 'backup-export', 'download', 'btn-soft')}
+        ${btn('导入备份', 'backup-import', 'upload', 'btn-soft')}
+        <input type="file" id="backupFile" accept=".zip,application/zip" hidden>
+      </div>
+      <p class="subtle backup-help">本地备份保存在 data/backups。导入会合并为新项目，重复导入会产生副本。备份内容上限为 200 MB。</p>
+      <div class="backup-list">${backups.length ? backups.map(b => `<div class="backup-row">
+        <div><strong>${esc(fmtTime(b.createdAt, true))}</strong><p class="subtle">${formatBytes(b.bytes)}</p></div>
+        <div class="actions"><a class="mini" href="/api/backups/${encodeURIComponent(b.name)}/download" download>${icon('download')}下载</a>
+        ${btn('导入', 'backup-restore-local', 'upload', 'mini', `data-name="${esc(b.name)}"`)}</div></div>`).join('') : '<p class="subtle backup-help">暂无本地备份</p>'}</div>
+    </section>
+    <section class="panel"><div class="storage-section-head"><h3>每本小说</h3><span class="subtle">按占用大小排序</span></div>
+      ${rows || '<div class="panel-empty">暂无小说项目</div>'}</section>
+    <p class="subtle storage-note">总大小按本地数据文件实际大小统计。每本小说按数据库中的文本、封面等数据字节数和对应导出文件估算。数据库共享页面和其他文件计入总大小。</p>`;
+}
+async function restoreBackup(file, name) {
+  if (!window.confirm('导入将把备份中的小说合并到书库，已有小说会保留。继续导入？')) return;
+  let result;
+  if (name) result = await api('/backups/' + encodeURIComponent(name) + '/import', 'POST');
+  else {
+    if (!file || file.size > 200 * 1024 * 1024) throw new Error('请选择不超过 200 MB 的 ZIP 备份');
+    const response = await fetch('/api/backups/import', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || '导入失败');
+    result = body;
+  }
+  await refreshProjects();
+  if (state.view === 'storage') await openStorage(false);
+  toast(`已导入 ${result.projects} 本小说、${result.chapters} 章`);
+}
+document.addEventListener('change', async event => {
+  if (event.target.id !== 'backupFile') return;
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try { await restoreBackup(file); } catch (error) { toast(error.message); }
+});
 function chapterForm(id) {
   const index = state.chapters.findIndex(x => x.id === id);
   const c = index >= 0 ? state.chapters[index] : {};
@@ -506,9 +628,12 @@ function chapterPath(id) { return '/projects/' + state.project.id + '/chapters' 
 function readChapter(id) {
   const i = state.chapters.findIndex(c => c.id === id), c = state.chapters[i];
   if (!c) return;
-  modal(c.title, `<div class="reader">${esc(c.content || '（本章暂无正文）')}</div><div class="actions" style="margin-top:16px">
-    ${btn('上一章', 'read', '', 'btn-soft', `data-id="${state.chapters[i - 1]?.id || ''}" ${i === 0 ? 'disabled' : ''}`)}
-    ${btn('下一章', 'read', '', 'btn-soft', `data-id="${state.chapters[i + 1]?.id || ''}" ${i === state.chapters.length - 1 ? 'disabled' : ''}`)}</div>`, '', null, true);
+  const nav = [
+    i > 0 ? btn('上一章', 'read', '', 'btn-soft', `data-id="${state.chapters[i - 1].id}"`) : '',
+    i < state.chapters.length - 1 ? btn('下一章', 'read', '', 'btn-soft', `data-id="${state.chapters[i + 1].id}"`) : ''
+  ].join('');
+  modal(c.title, `<div class="reader">${esc(c.content || '（本章暂无正文）')}</div>${nav ? `<div class="actions" style="margin-top:16px">${nav}</div>` : ''}`, '', null, true);
+  $('#dialogTitle').setAttribute('data-no-translate', '');
 }
 let reader = null;
 const READER_DEFAULTS = { fontSize: 16, lineHeight: 1.9, width: 760, font: 'sans', palette: 'default', indent: true };
@@ -752,7 +877,7 @@ async function openReader(push = true) {
   if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 650px)').matches) {
     overlay.classList.add('toc-hidden', 'settings-hidden');
   }
-  overlay.innerHTML = `<div class="reader-bar"><button class="mini" data-action="reader-close">返回</button><button class="mini" data-action="reader-toc-toggle">目录</button><strong>${esc(state.project.title)}</strong><span class="subtle" id="readerProgress"></span><button class="mini" data-action="reader-settings-toggle">设置</button></div>
+  overlay.innerHTML = `<div class="reader-bar"><button class="mini" data-action="reader-close">返回</button><button class="mini" data-action="reader-toc-toggle">目录</button><strong>${esc(state.project.title)}</strong><span class="subtle" id="readerProgress"></span><button class="mini" data-action="language-toggle" data-no-translate>中文 / EN</button><button class="mini" data-action="reader-settings-toggle">设置</button></div>
     <div class="reader-body"><aside class="reader-toc"><div class="reader-panel-head">目录</div><div class="reader-toc-list" id="readerTocList">${state.chapters.map((c, i) => `<button class="reader-toc-item" data-action="reader-jump" data-index="${i}">${i + 1}. ${esc(c.title)}</button>`).join('')}</div></aside>
     <div class="reader-scroll" id="readerScroll"><div class="reader-flow" id="readerFlow"><div id="readerWindow"></div></div></div>
     <aside class="reader-settings"><div class="reader-panel-head">设置</div>
@@ -830,12 +955,15 @@ function importForm() {
 }
 function bookmarkletCode() {
   const origin = typeof location === 'undefined' ? 'http://localhost:3000' : location.origin;
-  return `javascript:(async()=>{try{const pack=async obj=>{const bytes=new TextEncoder().encode(JSON.stringify(obj));const toB64=u8=>{let s='';for(let i=0;i<u8.length;i+=32768)s+=String.fromCharCode.apply(null,u8.subarray(i,i+32768));return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')};if(typeof CompressionStream==='function'){const z=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());return 'gz.'+toB64(z)}return 'raw.'+toB64(bytes)};const b64=async s=>{const r=await fetch(s);if(!r.ok)throw 0;const b=await r.blob();if(!/^image\\//.test(b.type)||b.size>5242880)throw 0;return new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok({mime:b.type,data:String(f.result).split(',')[1]});f.onerror=no;f.readAsDataURL(b)})};let payload;if((document.contentType||'').startsWith('image/')){payload={url:location.href,title:(document.title||'封面图片').slice(0,200),kind:'image',coverUrl:location.href};try{payload.cover=await b64(location.href)}catch{}}else{const pick=()=>{const m=document.querySelector('meta[property="og:image"]');if(m&&m.content)return m.content;const img=[...document.images].find(i=>/cover|封面|book/i.test(i.src+' '+i.className+' '+i.alt)&&i.naturalWidth>=80);return img?img.src:''};const src=pick();payload={url:location.href,title:document.title.slice(0,200),html:document.documentElement.outerHTML};if(src){payload.coverUrl=new URL(src,location.href).href;try{payload.cover=await b64(payload.coverUrl)}catch{}}}let code=await pack(payload);if(code.length>1400000&&payload.cover){delete payload.cover;code=await pack(payload)}if(code.length>1900000){alert('页面内容过大，无法通过书签发送');return}const w=window.open('${origin}/inbox-receive.html#'+code,'novel_inbox','width=460,height=420');if(!w)alert('浏览器拦截了弹出窗口，请允许墨栈弹出窗口后再点一次书签')}catch{alert('发送失败：请确认墨栈已启动并允许本地访问')}})()`;
+  return String.raw`javascript:(async()=>{try{const origin='${origin}';const pack=async obj=>{const bytes=new TextEncoder().encode(JSON.stringify(obj));const toB64=u8=>{let s='';for(let i=0;i<u8.length;i+=32768)s+=String.fromCharCode.apply(null,u8.subarray(i,i+32768));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};if(typeof CompressionStream==='function'){const z=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());return 'gz.'+toB64(z)}return 'raw.'+toB64(bytes)};const b64img=async s=>{const r=await fetch(s);if(!r.ok)throw 0;const b=await r.blob();if(!/^image\//.test(b.type)||b.size>5242880)throw 0;return new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok({mime:b.type,data:String(f.result).split(',')[1]});f.onerror=no;f.readAsDataURL(b)})};if((document.contentType||'').startsWith('image/')){const payload={url:location.href,title:(document.title||'封面图片').slice(0,200),kind:'image',coverUrl:location.href};try{payload.cover=await b64img(location.href)}catch{}const code=await pack(payload);const w=window.open(origin+'/inbox-receive.html#'+code,'novel_inbox','width=460,height=420');if(!w)alert('浏览器拦截了弹出窗口，请允许墨栈弹出窗口后再点一次书签');return}const abs=u=>{try{return new URL(u,location.href).href}catch{return ''}};const same=u=>{try{return new URL(u).origin===location.origin}catch{return false}};const cleanUrl=u=>{const x=new URL(u);x.hash='';return x.href};const cur=cleanUrl(location.href);const atxt=a=>(a.textContent||'').replace(/\s+/g,' ').trim();const NAVTXT=/^(上一[章页节回话]|下一[章页节回话]|返回目录|回目录|目录|章节目录|加入书签|投推荐票|推荐本书|首页|尾页|末页|开始阅读|最新章节|查看目录|全部章节|点击阅读|阅读)$/;const CHTXT=/^(第\s*[0-9零〇一二三四五六七八九十百千万两]+\s*[章节回卷篇集话]|chapter\s*\d+|楔子|序章|序言|引子|前言|尾声|终章|后记|番外)/i;const linksFrom=doc=>{const seen=new Set(),out=[];for(const a of doc.querySelectorAll('a[href]')){const raw=a.getAttribute('href');if(!raw||raw.startsWith('javascript:'))continue;const h=abs(raw);if(!h||!same(h))continue;const x=cleanUrl(h);if(x===cur||seen.has(x))continue;const t=atxt(a);if(!t||t.length>80||NAVTXT.test(t)||!CHTXT.test(t))continue;seen.add(x);out.push({url:x,title:t})}return out};const decodeRes=async r=>{const buf=new Uint8Array(await r.arrayBuffer());const head=new TextDecoder('latin1').decode(buf.subarray(0,2048)).toLowerCase();let cs=(head.match(/charset=["']?([a-z0-9_-]+)/)||[])[1]||((r.headers.get('content-type')||'').toLowerCase().match(/charset=([a-z0-9_-]+)/)||[])[1]||'utf-8';if(cs==='gb2312'||cs==='gbk')cs='gb18030';try{return new TextDecoder(cs).decode(buf)}catch{return new TextDecoder('utf-8').decode(buf)}};const getDoc=async u=>{const r=await fetch(u,{credentials:'include'});if(!r.ok)throw new Error('HTTP '+r.status);return new DOMParser().parseFromString(await decodeRes(r),'text/html')};const cleanHtml=doc=>{doc.querySelectorAll('script,style,noscript,iframe,svg,template,canvas,video,audio,object,embed').forEach(n=>n.remove());return '<!doctype html>'+doc.documentElement.outerHTML};const tip=document.createElement('div');tip.style.cssText='position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(10,20,16,.45)';const card=document.createElement('div');card.style.cssText='background:#203e34;color:#fff;padding:18px 24px;border-radius:12px;font:14px/1.7 sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.35);max-width:80vw;min-width:240px;text-align:center';const label=document.createElement('div');label.textContent='准备抓取整本小说…';const bar=document.createElement('div');bar.style.cssText='margin-top:10px;height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;width:0%;background:#7fd0a6;border-radius:3px;transition:width .2s';bar.appendChild(fill);card.appendChild(label);card.appendChild(bar);tip.appendChild(card);document.body.appendChild(tip);const setProgress=(text,percent)=>{label.textContent=text;fill.style.width=Math.max(0,Math.min(100,percent))+'%'};const pages=[];let list=linksFrom(document);if(list.length<3){const cat=[...document.querySelectorAll('a[href]')].map(a=>({a,t:atxt(a)})).find(x=>/^(目录|章节目录|返回目录|查看目录|全部章节|正文目录|目录列表|查看全部章节|查看目录列表)$/.test(x.t)||(x.t.length<=8&&x.t.includes('目录')));if(cat){const cu=cleanUrl(abs(cat.a.getAttribute('href')));if(cu!==cur&&same(cu)){try{list=linksFrom(await getDoc(cu))}catch{}}}}if(list.length>=3){const results=new Array(list.length);let next=0,done=0;const worker=async()=>{for(;;){const i=next++;if(i>=list.length)return;try{const d=await getDoc(list[i].url);results[i]={url:list[i].url,title:list[i].title,html:cleanHtml(d)}}catch{}done++;setProgress('正在抓取整本小说：'+done+' / '+list.length+' 章',done/list.length*100)}};await Promise.all(Array.from({length:Math.min(3,list.length)},worker));for(const r of results)if(r)pages.push(r)}if(!pages.length){let u=cur,doc=document;const seen=new Set([cur]);for(let n=0;n<1500;n++){if(n>0&&linksFrom(doc).length>=3)break;pages.push({url:u,title:atxt(doc.querySelector('h1')||{textContent:''})||document.title||'网页章节',html:cleanHtml(doc===document?document.cloneNode(true):doc)});const na=[...doc.querySelectorAll('a[href]')].find(a=>/^下一[章节页回话]|^下章$/.test(atxt(a)));let nu='';if(na){const h=abs(na.getAttribute('href'));if(h&&same(h)&&!seen.has(cleanUrl(h)))nu=cleanUrl(h)}if(!nu)break;seen.add(nu);setProgress('正在抓取：已抓 '+pages.length+' 章',Math.min(95,pages.length*2));try{doc=await getDoc(nu);u=nu}catch{break}}}if(!pages.length)throw 0;window.__bmTimer=setInterval(()=>{window.__bmDot=(window.__bmDot||0)+1;setProgress('正在发送到墨栈'+'.'.repeat(window.__bmDot%4),100)},400);setProgress('正在发送到墨栈',100);const meta=p=>{const m=document.querySelector('meta[property="'+p+'"]');return m?m.content:''};const bookTitle=(meta('og:novel:book_name')||meta('og:book:name')||meta('og:title')||document.title||'网页小说').replace(/\s*[_|｜].*$/,'').trim().slice(0,200)||'网页小说';const pick=()=>{const m=document.querySelector('meta[property="og:image"]');if(m&&m.content)return m.content;const img=[...document.images].find(i=>/cover|封面|book/i.test(i.src+' '+i.className+' '+i.alt)&&i.naturalWidth>=80);return img?img.src:''};const src=pick();const payload={url:cur,title:bookTitle,pages};if(src){payload.coverUrl=abs(src);try{payload.cover=await b64img(abs(src))}catch{}}let code=await pack(payload);if(code.length>1400000&&payload.cover){delete payload.cover;code=await pack(payload)}if(code.length>48000000){clearInterval(window.__bmTimer);tip.remove();alert('小说内容过大，无法通过书签发送');return}const form=document.createElement('form');form.method='POST';form.action=origin+'/api/inbox/book';const input=document.createElement('input');input.type='hidden';input.name='data';input.value=code;form.appendChild(input);document.body.appendChild(form);form.submit();setTimeout(()=>form.remove(),2000)}catch{try{clearInterval(window.__bmTimer);tip.remove()}catch{}alert('发送失败：请确认墨栈已启动并允许本地访问')}})()`;
 }
 function inboxRows() {
-  return state.inbox.length ? state.inbox.map(item => `<div class="log-row"><div class="row-title"><strong>${esc(item.title || (item.kind === 'image' ? '封面图片' : '未命名网页'))}</strong><span class="subtle">${esc(item.url)}</span></div>
-    <span class="subtle">${item.kind === 'image' ? '封面图片' : Math.max(1, Math.round(item.size / 1024)) + ' KB'}</span>
-    <div class="row-actions">${item.kind === 'image' ? `<button class="mini" type="button" data-action="inbox-cover" data-id="${item.id}">设为封面</button>` : `<button class="mini" type="button" data-action="inbox-import" data-id="${item.id}">导入</button>`}<button class="mini" type="button" data-action="inbox-delete" data-id="${item.id}">移除</button></div></div>`).join('')
+  return state.inbox.length ? state.inbox.map(item => {
+    const label = item.kind === 'image' ? '封面图片' : item.kind === 'book' ? `整本 · ${item.chapter_count || 0} 章` : Math.max(1, Math.round(item.size / 1024)) + ' KB';
+    return `<div class="log-row"><div class="row-title"><strong>${esc(item.title || (item.kind === 'image' ? '封面图片' : '未命名网页'))}</strong><span class="subtle">${esc(item.url)}</span></div>
+    <span class="subtle">${label}</span>
+    <div class="row-actions">${item.kind === 'image' ? `<button class="mini" type="button" data-action="inbox-cover" data-id="${item.id}">设为封面</button>` : `<button class="mini" type="button" data-action="inbox-import" data-id="${item.id}">导入</button>`}<button class="mini" type="button" data-action="inbox-delete" data-id="${item.id}">移除</button></div></div>`;
+  }).join('')
     : '<div class="panel-empty">暂无待导入网页</div>';
 }
 async function refreshInbox() {
@@ -844,7 +972,7 @@ async function refreshInbox() {
   if (list) list.innerHTML = inboxRows();
 }
 function webForm() {
-  modal('网页导入', `<p class="subtle" style="margin-bottom:12px">有些网站有 Cloudflare 等验证，墨栈服务端抓不到。这时让你的浏览器自己打开页面，再用一个小书签把网页内容“寄”回墨栈解析，步骤如下：</p>
+  modal('网页导入', `<p class="subtle" style="margin-bottom:12px">有些网站有 Cloudflare 等验证，墨栈服务端抓不到。这时让你的浏览器自己打开小说页面，再用一个小书签把整本小说“寄”回墨栈解析，步骤如下：</p>
     <div class="field"><label class="form-label">第 1 步：添加「发送到墨栈」书签（只做一次）</label>
       <ol class="subtle" style="margin:6px 0 8px;padding-left:18px;line-height:1.8">
         <li>点下面的「复制书签代码」按钮，出现“书签代码已复制”提示即可。</li>
@@ -855,12 +983,13 @@ function webForm() {
       <div class="actions">${btn('复制书签代码', 'copy-bookmarklet', 'copy', 'btn-main')}</div></div>
     <div class="field"><label class="form-label">第 2 步：在小说页面上点这个书签</label>
       <ol class="subtle" style="margin:6px 0 0;padding-left:18px;line-height:1.8">
-        <li>在浏览器新标签页打开小说章节页，等正文显示出来。</li>
-        <li>点一下书签栏里的「发送到墨栈」，会弹出一个墨栈小窗口自动把页面内容传回，显示“已发送到墨栈”后自动关闭，小说页面本身不会跳转。若浏览器提示是否允许弹出窗口，请选择允许。</li>
-        <li>回到墨栈这个窗口，刚发送的网页会出现在下面的列表里；如果没看到，点「刷新列表」。</li>
+        <li>在浏览器打开这部小说的任意章节页（或目录页），等正文显示出来。</li>
+        <li>点一下书签栏里的「发送到墨栈」，页面中央会显示抓取进度和进度条，书签会自动翻页把整本小说抓完；抓完后显示“正在发送到墨栈”，随后当前标签页跳到墨栈提示页显示“已发送到墨栈：书名”，点页面上的「返回小说页」可回到刚才的小说页面。</li>
+        <li>如果页面里找不到目录和「下一章」链接，就只发送当前页面。</li>
       </ol></div>
     <div class="field"><label class="form-label">第 3 步：在下面列表里点「导入」</label>
-      <p class="subtle" style="margin:0 0 8px">网页会被解析成章节加入本项目。需要封面时：打开书的详情页或封面图片地址，同样点一次书签，列表里出现“封面图片”后点「设为封面」。</p>
+      <p class="warn-text" style="margin:0 0 8px">回到墨栈这个窗口，点下面的「刷新列表」，刚发送的小说才会出现在列表里（列表不会自动刷新），再点「导入」。</p>
+      <p class="subtle" style="margin:0 0 8px">导入会把整本小说按章节顺序加入本项目。需要封面时：打开书的详情页或封面图片地址，同样点一次书签，列表里出现“封面图片”后点「设为封面」。</p>
       <div id="inboxList">${inboxRows()}</div>
       <div class="actions" style="margin-top:8px">${btn('刷新列表', 'inbox-refresh', '', 'mini')}</div></div>
     <details class="field"><summary class="subtle">直接由服务端抓取（仅适用于无需验证的站点）</summary>
@@ -1042,7 +1171,7 @@ document.addEventListener('drop', async event => {
 });
 document.addEventListener('dragend', endDrag);
 document.addEventListener('input', event => {
-  if (event.target.id === 'chapterSearch') { state.search = event.target.value; $('#chapterRows').innerHTML = chapterRows(); syncSelection(); }
+  if (event.target.id === 'chapterSearch') { state.search = event.target.value; state.page = 1; renderChapterList(); }
   else if (event.target.id === 'readerSpeed' && reader) {
     reader.speed = Math.min(200, Math.max(10, Number(event.target.value) || 60));
     const label = $('#readerSpeedValue');
@@ -1093,9 +1222,31 @@ document.addEventListener('click', async event => {
   try {
     switch (action) {
       case 'menu': $('#sidebar').classList.toggle('open'); break;
+      case 'language-toggle': window.setUiLanguage?.(window.getUiLanguage() === 'en' ? 'zh' : 'en'); break;
       case 'home': await goHome(); break;
       case 'toggle-manage': state.manage = !state.manage; if (!state.manage) projectSelected.clear(); renderHome(); break;
       case 'changelog': openChangelog(); break;
+      case 'storage': await openStorage(state.view !== 'storage'); break;
+      case 'backup-local': {
+        el.disabled = true;
+        try {
+          await api('/backups/local', 'POST');
+          if (state.view === 'storage') await openStorage(false);
+          toast('本地备份已保存');
+        } finally { el.disabled = false; }
+        break;
+      }
+      case 'backup-export': {
+        const link = document.createElement('a');
+        link.href = '/api/backups/export'; link.download = 'mozhan-library.zip';
+        document.body.append(link); link.click(); link.remove();
+        break;
+      }
+      case 'backup-import': $('#backupFile')?.click(); break;
+      case 'backup-restore-local':
+        el.disabled = true;
+        try { await restoreBackup(null, el.dataset.name); } finally { el.disabled = false; }
+        break;
       case 'theme-settings': themeForm(); break;
       case 'pick-accent': saveTheme({ ...themeSettings(), accent: el.dataset.accent }); themeForm(); break;
       case 'pick-mode': saveTheme({ ...themeSettings(), mode: el.dataset.mode }); themeForm(); break;
@@ -1125,6 +1276,10 @@ document.addEventListener('click', async event => {
       }
       case 'close': dialog.close(); break;
       case 'tab-chapters': state.tab = 'chapters'; renderProject(); break;
+      case 'page-first': state.page = 1; renderChapterList(); break;
+      case 'page-prev': state.page -= 1; renderChapterList(); break;
+      case 'page-next': state.page += 1; renderChapterList(); break;
+      case 'page-last': state.page = chapterPageCount(); renderChapterList(); break;
       case 'tab-logs': state.tab = 'logs'; renderProject(); break;
       case 'new-chapter': chapterForm(); break;
       case 'edit-chapter': chapterForm(id); break;

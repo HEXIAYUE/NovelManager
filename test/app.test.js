@@ -9,6 +9,7 @@ const { createApp } = require('../server');
 const { splitText, importHtml, importHtmlPages } = require('../services/local-import');
 const { importWebPage } = require('../services/web-import');
 const { cleanText } = require('../services/cleaner');
+const { gzipSync } = require('node:zlib');
 const JSZip = require('jszip');
 
 function listen(server) {
@@ -176,6 +177,48 @@ test('浏览器取页经收件箱导入', async t => {
   assert.equal((await request('/inbox', 'POST', { url: 'ftp://example.com/a', html: '<p>内容</p>' })).status, 400);
 });
 
+test('网页导入整本小说：书签打包多页经收件箱导入', async t => {
+  const db = openDatabase(':memory:');
+  const server = createServer(createApp({ database: db }));
+  const base = await listen(server);
+  t.after(async () => { await close(server); db.close(); });
+  const json = (url, method = 'GET', body) => fetch(base + '/api' + url, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined
+  });
+  const payload = {
+    url: 'https://www.trxs.cc/tongren/12028.html',
+    title: '整本测试',
+    pages: [
+      { url: 'https://www.trxs.cc/tongren/12028/1.html', title: '第一章 开始', html: '<h1>第一章 开始</h1><div class="content"><p>正文一</p></div>' },
+      { url: 'https://www.trxs.cc/tongren/12028/2.html', title: '第二章 继续', html: '<h1>第二章 继续</h1><div class="content"><p>正文二</p></div>' }
+    ]
+  };
+  const code = 'gz.' + gzipSync(Buffer.from(JSON.stringify(payload))).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const sent = await fetch(base + '/api/inbox/book', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + code });
+  assert.equal(sent.status, 200);
+  assert.match(sent.headers.get('content-type'), /text\/html/);
+  const sentHtml = await sent.text();
+  assert.match(sentHtml, /已发送到墨栈/);
+  assert.match(sentHtml, /共 2 章/);
+  const inbox = await (await json('/inbox')).json();
+  assert.equal(inbox[0].kind, 'book');
+  assert.equal(inbox[0].title, '整本测试');
+  assert.equal(inbox[0].chapter_count, 2);
+  const project = await (await json('/projects', 'POST', { title: '整本导入' })).json();
+  const imported = await json('/projects/' + project.id + '/chapters/web-import', 'POST', { inboxId: inbox[0].id, authorized: true });
+  assert.equal(imported.status, 201);
+  assert.equal((await imported.json()).count, 2);
+  const chapters = await (await json('/projects/' + project.id + '/chapters')).json();
+  assert.deepEqual(chapters.map(c => c.title), ['第一章 开始', '第二章 继续']);
+  assert.equal(chapters[0].content, '正文一');
+  assert.equal(chapters[1].content, '正文二');
+  assert.equal(chapters[0].source, 'https://www.trxs.cc/tongren/12028.html');
+  assert.equal((await (await json('/inbox')).json()).length, 0);
+  const bad = await fetch(base + '/api/inbox/book', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=bad' });
+  assert.equal(bad.status, 400);
+  assert.match(await bad.text(), /发送失败/);
+});
+
 test('项目、章节、清理、导出和删除完整流程', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-manager-test-'));
   const db = openDatabase(':memory:');
@@ -215,9 +258,12 @@ test('项目、章节、清理、导出和删除完整流程', async t => {
   assert.equal((await request(chapters + '/' + inserted.body.id, 'PUT', { title: '插到最前', content: '插入正文', position: 0 })).status, 400);
   const exported = await fetch(base + '/api/export/' + id);
   assert.equal(exported.status, 200);
+  assert.match(exported.headers.get('content-disposition') || '', /^attachment;/);
   assert.match(await exported.text(), /新标题/);
-  assert.equal(fs.readdirSync(dir).length, 1);
-  assert.ok((await request('/projects/' + id + '/logs')).body.length >= 5);
+  assert.equal(fs.readdirSync(dir).length, 0);
+  const logs = (await request('/projects/' + id + '/logs')).body;
+  assert.ok(logs.length >= 5);
+  assert.ok(logs.some(l => l.action === '导出 TXT' && l.detail === '导出 3 章'));
   assert.equal((await request('/projects/' + id, 'DELETE')).status, 204);
   assert.equal((await request(chapters)).status, 404);
   assert.equal((await request('/projects')).body.length, 0);
@@ -262,7 +308,10 @@ test('导出 TXT 带前言简介与 EPUB 元数据', async t => {
   const ncx = await zip.file('OEBPS/toc.ncx').async('string');
   assert.match(ncx, /<text>前言<\/text>/);
   assert.doesNotMatch(ncx, /cover\.xhtml/);
-  assert.equal(fs.readdirSync(dir).length, 2);
+  assert.equal(fs.readdirSync(dir).length, 0);
+  const exportLogs = await (await request('/projects/' + project.id + '/logs')).json();
+  assert.ok(exportLogs.some(l => l.action === '导出 TXT' && l.detail === '导出 2 章'));
+  assert.ok(exportLogs.some(l => l.action === '导出 EPUB' && l.detail === '导出 2 章'));
   const plain = await (await request('/projects', 'POST', { title: '无简介' })).json();
   await request('/projects/' + plain.id + '/chapters/import', 'POST', { text: '第一章\n正文' });
   assert.doesNotMatch(await (await request('/export/' + plain.id)).text(), /前言/);

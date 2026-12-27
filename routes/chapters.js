@@ -62,14 +62,19 @@ module.exports = function chapterRoutes(store) {
   router.post('/web-import', async (req, res) => {
     if (req.body.authorized !== true) throw new HttpError(400, '请确认已获准使用网页内容');
     const fromInbox = req.body.inboxId !== undefined;
-    const pending = fromInbox ? db.prepare('SELECT id, url, title, html, cover_data, cover_mime FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
+    const pending = fromInbox ? db.prepare('SELECT id, url, title, html, kind, cover_data, cover_mime FROM web_inbox WHERE id = ?').get(Number(req.body.inboxId) || 0) : null;
     if (fromInbox && !pending) throw new HttpError(404, '待导入网页不存在或已导入');
     const url = fromInbox ? '' : field(req.body.url, '网页地址', 2048, true);
     let items;
     try {
-      items = fromInbox
-        ? importHtml(pending.html, pending.title || '网页章节').map(item => ({ ...item, source: pending.url }))
-        : await importWebPage(url);
+      if (!fromInbox) items = await importWebPage(url);
+      else if (pending.kind === 'book') {
+        items = JSON.parse(pending.html);
+        if (!Array.isArray(items) || !items.length) throw new Error('待导入内容已损坏');
+        items = items.map(item => ({ title: String(item.title || '未命名章节'), content: String(item.content || ''), source: pending.url }));
+      } else {
+        items = importHtml(pending.html, pending.title || '网页章节').map(item => ({ ...item, source: pending.url }));
+      }
     } catch (error) { throw new HttpError(400, `网页导入失败：${error.message}`); }
     if (!items.length || items.length > 10000 || items.some(c => c.title.length > 200 || c.content.length > 5000000)) {
       throw new HttpError(400, '章节数量或长度无效');

@@ -5,15 +5,19 @@ const projectRoutes = require('./routes/projects');
 const chapterRoutes = require('./routes/chapters');
 const exportRoutes = require('./routes/export');
 const inboxRoutes = require('./routes/inbox');
+const storageRoutes = require('./routes/storage');
+const backupRoutes = require('./routes/backups');
 
 function createApp({ database = openDatabase(), exportDir = path.join(__dirname, 'data', 'exports') } = {}) {
   const app = express();
   const store = createStore(database);
   app.use(express.json({ limit: '15mb' }));
   app.use('/api/inbox', inboxRoutes(store));
+  app.use('/api/storage', storageRoutes(store, { dataDir: path.join(__dirname, 'data'), exportDir }));
+  app.use('/api/backups', backupRoutes(store, { backupDir: path.join(__dirname, 'data', 'backups'), exportDir }));
   app.use('/api/projects', projectRoutes(store));
   app.use('/api/projects/:projectId/chapters', chapterRoutes(store));
-  app.use('/api/export', exportRoutes(store, exportDir));
+  app.use('/api/export', exportRoutes(store));
   app.get('/vendor/bootstrap.min.css', (_req, res) => res.sendFile(path.join(__dirname, 'node_modules', 'bootstrap', 'dist', 'css', 'bootstrap.min.css')));
   app.use(express.static(path.join(__dirname, 'public')));
   app.use((req, res, next) => {
